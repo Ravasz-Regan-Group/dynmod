@@ -73,7 +73,6 @@ data VEXTCCommonMeta = VEXTCCMeta ExperimentReps
                                   ManualName
                                   DoWriteResults
     deriving (Eq, Show)
-                           
 
 -- An integer suppllied when the user wants to manually specify an experiment's
 -- RPNG seed for reproducibility purposes. 
@@ -189,7 +188,17 @@ data KDOEScan =
 -- Start at 0% and get to 100% over the number of steps specified. 
   | WholeKDOESC [(NodeName, NodeState)] ScanSteps
     deriving (Eq, Show)
-  
+
+-- Sometimes VEX file will an ExperimentStep of NonBiasedAsynchronousExpStepper,
+-- and we will ignore and BiasOrderFirst or BiasOrderLast from the DMMS file. 
+-- We will alewt the user that we are doing this so that no confusion ensues. 
+-- vexExpStepper extracts the ExperimentStep for us. 
+
+vexExpStepper :: VEXExperiment -> ExperimentStep
+vexExpStepper (VXTC (GeneralTC _ expStep _ _)) = expStep
+vexExpStepper (VXTC _) = SynchronousExpStepper
+vexExpStepper (TXSC (VEXScan _ _ _ _ _ _ _ _ expStep _ _)) = expStep
+
 
 type ScanSteps = Int -- The number of steps from min to max in a Scan. 
 
@@ -427,14 +436,21 @@ data InitialEnvironment = InEnv
 
 data ExperimentStep = SynchronousExpStepper
                     | NoisyExpStepper Probability
-                    | AsynchronousExpStepper
+                    | BiasedAsynchronousExpStepper
+                    | NonBiasedAsynchronousExpStepper
+                    | AsynchronousSingleExpStepper
                     deriving (Eq, Show, Ord)
 
 instance TextShow ExperimentStep where
     showb SynchronousExpStepper = showbLitString "SynchronousExpStepper"
     showb (NoisyExpStepper prob) = showbLitString "NoisyExpStepper " <>
                                                                     showb prob
-    showb AsynchronousExpStepper = showbLitString "AsynchronousExpStepper"
+    showb BiasedAsynchronousExpStepper =
+        showbLitString "BiasedAsynchronousExpStepper"
+    showb NonBiasedAsynchronousExpStepper =
+        showbLitString "NonBiasedAsynchronousExpStepper"
+    showb AsynchronousSingleExpStepper =
+        showbLitString "AsynchronousSingleExpStepper"
 
 type ExperimentReps = Int
 

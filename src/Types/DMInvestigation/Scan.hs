@@ -776,6 +776,23 @@ runVariationPrep (lniBMap, mM) scanEx att gen (SCVar rIC actNAlts) =
                     (nextAnolVec, nGen) = expStepPrime rIC iNAlts iGen nVec
                     (nVec, iGen) = (flip stepper aGen) lVec
                     lVec = (fst . U.unzip) iALV
+            (AS (stepper, vecLength)) -> B.unfoldr adUnfoldF tmlnSeed
+              where
+                adUnfoldF (iALV, rNAcc, mNAcc, aGen, isStopPh)
+                  | (rNAcc >= bigRelN) || (mNAcc >= bigMaxN) = Nothing
+                  | isStopPh = Nothing
+                  | otherwise = Just (iALV, nSeed)
+                  where
+                    -- Take more steps because we are updating only one node at
+                    -- a time. 
+                    bigMaxN = maxN * vecLength
+                    bigRelN = relN * vecLength
+                    nSeed = (nextAnolVec, rNAcc + 1, mNAcc + 1, nGen, nStP)
+                    nStP = any (isAtStopPH lniBMap lVec)
+                            ((stopPhenotypes . scExpMeta) scanEx)
+                    (nextAnolVec, nGen) = expStepPrime rIC iNAlts iGen nVec
+                    (nVec, iGen) = (flip stepper aGen) lVec
+                    lVec = (fst . U.unzip) iALV
           iNAlts = (scanNodeAlts scanEx) <> actNAlts
           tmlnSeed = (initLVec, relStAcc, 0, tmlnGen, False)
           (initLVec, nG) = mkInitAnnoLayerVec mRIC att initLVGen

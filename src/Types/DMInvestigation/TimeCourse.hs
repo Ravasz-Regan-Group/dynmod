@@ -100,6 +100,9 @@ type PhenotypeWeights = M.HashMap PhenotypeName Double
 data ExpStepper = SD PSStepper
                 | SN PNStepper'
                 | AD PAStepper'
+                | AS (PASingleStepper', Int) -- Int is the length of a LayerVec
+                                             -- in this ModelLayer, which we
+                                             -- need later
 
 data ExpStepperKind = SynchronousDeterministic
                     | SynchronousNoisy
@@ -461,7 +464,7 @@ mkStepper (NoisyExpStepper noiseLevel) mL = SN stepper
         stepper = noisyStep' psStepper noiseLevel lrVec
         psStepper = synchStep ivList ttList
         LayerSpecs _ lrVec ttList ivList = layerPrep mL
-mkStepper AsynchronousExpStepper mL = AD stepper
+mkStepper BiasedAsynchronousExpStepper mL = AD stepper
     where
         stepper = asyncStep'' intBOF intBOL ttMap ivMap
         intBOL = (fmap (toIntBiasOrder lniBMap) . biasOrderLast) mMeta
@@ -470,6 +473,19 @@ mkStepper AsynchronousExpStepper mL = AD stepper
         ttMap = M.fromList $ zip [0..] ttList
         ivMap = M.fromList $ zip [0..] ivList
         LayerSpecs lniBMap _ ttList ivList = layerPrep mL
+mkStepper NonBiasedAsynchronousExpStepper mL = AD stepper
+    where
+        stepper = asyncStep'' [] [] ttMap ivMap
+        ttMap = M.fromList $ zip [0..] ttList
+        ivMap = M.fromList $ zip [0..] ivList
+        LayerSpecs _ _ ttList ivList = layerPrep mL
+mkStepper AsynchronousSingleExpStepper mL = AS (stepper, vecLength)
+    where
+        stepper = asyncStep' vecLength ttMap ivMap
+        ttMap = M.fromList $ zip [0..] ttList
+        ivMap = M.fromList $ zip [0..] ivList
+        vecLength = (length . layerNodes) mL
+        LayerSpecs _ _ ttList ivList = layerPrep mL
 
 toIntBiasOrder :: LayerNameIndexBimap -> BiasOrder -> IntBiasOrder
 toIntBiasOrder lniBMap (WholeNode nName) = IntWholeNode (lniBMap BM.! nName)
@@ -809,6 +825,19 @@ pulseFold attL sTPR (gen, tmLn) iPulse = case sTPR of
                     (anVec, aNewGen) =
                         expStepPrime justRealICoords nAlts inputGen nextVec
                     (nextVec, inputGen) = stepper aVec aGen
+    (AS (stepper, vecLength)) -> (newGen, tmLn <> newTmLn)
+        where
+            newTmLn = B.unfoldrExactN longDur adUnfolder (intInputPrLV, uGen)
+            adUnfolder (aVec, aGen) = (anVec, (seedVec, aNewGen))
+                where
+                    seedVec = (fst . U.unzip) anVec
+                    (anVec, aNewGen) =
+                        expStepPrime justRealICoords nAlts inputGen nextVec
+                    (nextVec, inputGen) = stepper aVec aGen
+            -- Take more steps because we are updating only one node at
+            -- a time. 
+            longDur = iDur * vecLength
+            
     where
         (newGen, uGen) = split gen
         intInputPrLV = U.update startVec roundedIntICoords

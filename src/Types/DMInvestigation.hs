@@ -96,6 +96,7 @@ module Types.DMInvestigation
     , ScanVariation
     , mkDMScan
     , runScanPrep
+    , vexExpStepper
     ) where
 
 import Utilities

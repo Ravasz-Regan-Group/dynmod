@@ -20,9 +20,11 @@ module Types.Simulation
     , PSStepper
     , PNStepper'
     , PAStepper'
+    , PASingleStepper'
     , InvalidLVReorder (..)
     , synchStep
     , noisyStep'
+    , asyncStep'
     , asyncStep''
     , topStates
     , mkAttractor
@@ -140,7 +142,7 @@ type PNStepper' = LayerVec -> StdGen -> (LayerVec, StdGen)
 type PAStepper' = LayerVec -> StdGen -> (LayerVec, StdGen)
 -- Like PAStepper', but produces a LayerVec with only one DMNode updated,
 -- non-monadic. 
--- type PASingleStepper' = LayerVec -> StdGen -> (LayerVec, StdGen)
+type PASingleStepper' = LayerVec -> StdGen -> (LayerVec, StdGen)
 
 -- Asynchronous, deterministic (noisy in which DMNode is selected to update at a
 -- time, but deterministic in that no DMNode slips), monadic. 
@@ -356,17 +358,17 @@ chainP p (buildSeq, g) (nState, (low, high))
 --     return newVec
 
 -- Asynchronous, deterministic network update. Non-monadic
--- asyncStep' :: Int -- Length of a LayerVec in this ModelLayer
---            -> M.HashMap NodeIndex TruthTable
---            -> M.HashMap NodeIndex IndexVec
---            -> LayerVec -> StdGen
---            -> (LayerVec, StdGen)
--- asyncStep' vecLength ttMap ivMap lVec gen = (nextVec, newGen)
---     where
---         (updateIndex, newGen) = uniformR (0, vecLength - 1) gen
---         tTable = ttMap M.! updateIndex
---         iVec = ivMap M.! updateIndex
---         nextVec = lVec U.// [(updateIndex, tableGateEval lVec iVec tTable)]
+asyncStep' :: Int -- Length of a LayerVec in this ModelLayer
+           -> M.HashMap NodeIndex TruthTable
+           -> M.HashMap NodeIndex IndexVec
+           -> LayerVec -> StdGen
+           -> (LayerVec, StdGen)
+asyncStep' vecLength ttMap ivMap lVec gen = (nextVec, newGen)
+    where
+        (updateIndex, newGen) = uniformR (0, vecLength - 1) gen
+        tTable = ttMap M.! updateIndex
+        iVec = ivMap M.! updateIndex
+        nextVec = lVec U.// [(updateIndex, tableGateEval lVec iVec tTable)]
 
 -- Asynchronous, deterministic network update where all gates are updated in
 -- each step, in random permutation, save for gates deliberately biased to

@@ -762,6 +762,8 @@ runExperimentIO :: Path Abs File
                 -> IO (StdGen, Maybe ExperimentMark)
 runExperimentIO fPath cMap mM mL attSet gen (ex, vexEx) = case ex of
     TCDMEx tcExp -> do
+        when (ifNoBias && (areBOF || areBOL)) (putStrLn
+            "RND_Order_Asynchronous selected, Ignoring DMMS BiasOrders")
         let expGen = fromMaybe gen (manualTCPRNGSeed tcExp)
             filteredAtts = tcAttFilter tcExp $ layerBCG <$> attList
             expMeta = tcExpMeta tcExp
@@ -785,6 +787,8 @@ runExperimentIO fPath cMap mM mL attSet gen (ex, vexEx) = case ex of
                         combinedAttResults
                 return (newGen, Just xMark)
     ScDMex scanExp -> do
+        when (ifNoBias && (areBOF || areBOL)) (putStrLn
+            "RND_Order_Asynchronous selected, Ignoring DMMS BiasOrders")
         let filteredAtts = scAttFilter scanExp $ layerBCG <$> attList
             expMeta = scExpMeta scanExp
             expName = (T.unpack . scExpName) expMeta
@@ -808,6 +812,9 @@ runExperimentIO fPath cMap mM mL attSet gen (ex, vexEx) = case ex of
                 mapM_ (scRunDiaIO fPath cMap mM mL expMeta) attIDedPreppedRess
                 return (newGen, Just xMark)
     where
+        ifNoBias = vexExpStepper vexEx == NonBiasedAsynchronousExpStepper
+        areBOF = (not . null . biasOrderFirst . modelMeta) mL
+        areBOL = (not . null . biasOrderLast . modelMeta) mL
         attList = HS.toList attSet
         tcPhData = (lniBMap, phss)
         scPhData = (lniBMap, mM)

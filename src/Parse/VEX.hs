@@ -304,7 +304,11 @@ modelStepTypeParse = lexeme $ rword "ModelStepType" >>
         (colon >>
             (   (SynchronousExpStepper <$ rword "Synchronous")
             <|> (NoisyExpStepper <$> ((rword "Noisy") >> probParse))
-            <|> (AsynchronousExpStepper <$ rword "Asynchronous")
+            <|> (BiasedAsynchronousExpStepper <$ rword "Biased_Asynchronous")
+            <|> (NonBiasedAsynchronousExpStepper <$
+                                        rword "RND_Order_Asynchronous")
+            <|> (AsynchronousSingleExpStepper <$
+                                        rword "General_Asynchronous")
             )
         )
     )
