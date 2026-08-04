@@ -28,7 +28,7 @@ import qualified Data.Vector as B
 import TextShow
 import qualified Data.List as L
 import Data.Function (on)
-import Data.Maybe (fromJust)
+import Data.Maybe (fromJust, isNothing)
 import qualified Data.List.NonEmpty as NL
 
 renderGML :: GML -> T.Text
@@ -997,85 +997,104 @@ renderScanResult (bc, scPrep) =  body <> "\n\n\n\n\n" <> barcodeInfo
       SPREnv (stopDs, phDists, nodeStats) inptName spread -> topRow <> "\n" <>
         TL.intercalate "\n" (zipWith stitch2 inputRows dataRows)
         where
-          stitch2 inputRow dataRow = inputRow <> ", " <> dataRow
           dataRows = zipWith3 stitch3 phStopDataRows phDataRows nodeDataRows
-          stitch3 phSDR phDR nDR = phSDR <> ", " <> phDR <> ", " <> nDR
           phStopDataRows = mkPhStopMapDataRow <$> stopDs
-          mkPhStopMapDataRow (stopDM, noStopFrac) = (showtl noStopFrac) <>
-            ", " <> mkPhMapDataRow stopDM
           phDataRows = mkPhMapDataRow <$> phDists
-          mkPhMapDataRow = TL.intercalate ", " . fmap showtl . Map.elems
           nodeDataRows = mkNodeMapDataRow <$> nodeStats
-          mkNodeMapDataRow = TL.intercalate ", " . fmap (showtl . fst) .
-                                                                    Map.elems
           inputRows = showtl <$> spread
+          topRow = mkTopRow [inptName] (stopDs, phDists, nodeStats)            
+      SPRKDOE (stopDs, phDists, nodeStats) lockNodes probValues -> topRow <>
+        "\n" <> TL.intercalate "\n" (zipWith stitch2 inputRows dataRows)
+        where
+          dataRows = zipWith3 stitch3 phStopDataRows phDataRows nodeDataRows
+          phStopDataRows = mkPhStopMapDataRow <$> stopDs
+          phDataRows = mkPhMapDataRow <$> phDists
+          nodeDataRows = mkNodeMapDataRow <$> nodeStats
+          inputRows = prependValues <$> probValues
+          prependValues = (TL.intercalate ", " . fmap showtl . 
+            L.replicate (length lockNodes))
+          topRow = mkTopRow mergedLockNodes (stopDs, phDists, nodeStats)
+          mergedLockNodes = mergeLockP <$> lockNodes
+      SPREnvKDOE scanStatss inptName spread lockNodes probValues -> topRow <>
+        "\n" <> TL.intercalate "\n" (zipWith stitch2 inputRows dataRows)
+        where
+          dataRows = zipWith3 stitch3 phStopDataRows phDataRows nodeDataRows
+          phStopDataRows = concat $ mkPhStopMapDataRow <<$>> stopDss
+          phDataRows = concat $ mkPhMapDataRow <<$>> phDistss
+          nodeDataRows = concat $ mkNodeMapDataRow <<$>> nodeStatsss
+          inputRows = (TL.intercalate ", " . fmap showtl) <$> spacedInputRowVs
+          spacedInputRowVs = insertF <$> (sequenceA [spread, probValues])
+          insertF [] = []
+          insertF (v:vs) = (L.replicate (length lockNodes) v) <> vs
+          topRow = maybe "" mkTopRowF (L.uncons scanStatss)
+          mkTopRowF = mkTopRow (inptName:(mergeLockP <$> lockNodes)) . fst
+          (stopDss, phDistss, nodeStatsss) = unzip3 scanStatss
+      SPRTwoEnvWithoutKDOE scanStatss inptName1 spread1 inptName2 spread2 ->
+        topRow <> "\n" <> TL.intercalate "\n"
+          (zipWith stitch2 inputRows dataRows)
+        where
+          dataRows = zipWith3 stitch3 phStopDataRows phDataRows nodeDataRows
+          phStopDataRows = concat $ mkPhStopMapDataRow <<$>> stopDss
+          phDataRows = concat $ mkPhMapDataRow <<$>> phDistss
+          nodeDataRows = concat $ mkNodeMapDataRow <<$>> nodeStatsss
+          inputRows = (TL.intercalate ", " . fmap showtl) <$> inputRowVs
+          inputRowVs = sequenceA [spread1, spread2]
+          topRow = maybe "" mkTopRowF (L.uncons scanStatss)
+          mkTopRowF = mkTopRow [inptName1, inptName2] . fst
+          (stopDss, phDistss, nodeStatsss) = unzip3 scanStatss
+      SPRTwoEnvWithKDOE scanStatsss inptName1 spread1
+                                    inptName2 spread2
+                                    lockNodes probValues ->
+        topRow <> "\n" <> TL.intercalate "\n"
+          (zipWith stitch2 inputRows dataRows)
+        where
+          dataRows = zipWith3 stitch3 phStopDataRows phDataRows nodeDataRows
+          phStopDataRows = (concat2 . fmap3 mkPhStopMapDataRow) stopDsss
+          phDataRows = (concat2 . fmap3 mkPhMapDataRow) phDistsss
+          nodeDataRows = (concat2 . fmap3 mkNodeMapDataRow) nodeStatssss
+          inputRows = (TL.intercalate ", " . fmap showtl) <$> inputRowVs
+          inputRowVs = sequenceA [spread1, spread2, probValues]
           topRow :: TL.Text
-          topRow = TL.intercalate ", " $ TL.fromStrict inptName :
-                                    [phStopTopRow, phTopRow, nodeTopRow]
-          phStopTopRow = maybe "" phStopTopRowF (L.uncons stopDs)
-          phStopTopRowF = mapTRF . fst
-          phTopRow = mkMapTopRow phDists
-          nodeTopRow = mkMapTopRow nodeStats
-          mkMapTopRow maps = maybe "" mapTRF (L.uncons maps)
-          mapTRF = TL.intercalate ", " . fmap TL.fromStrict . Map.keys . fst
-            
-      SPRKDOE (stopDs, phDists, nodeStats) -> stopDsPreface <> "\n" <>
-        stopDsBody <> "\n" <> phDistsPreface <> "\n" <> phDistsBody <> "\n" <>
-        nodeStatsPreface <> "\n" <> nodeStatsBody
+          topRow = (maybe "" . maybe "") (mkTopRow nNames) mmScanStat
+          mmScanStat ::  Maybe (Maybe ScanStats)
+          mmScanStat = ((fmap . fmap) fst . fmap fst . L.uncons . fmap L.uncons)
+                        scanStatsss
+          nNames = inptName1 : inptName2 : (mergeLockP <$> lockNodes)
+          (stopDsss, phDistsss, nodeStatssss) =
+                                        (unzip3 . fmap unzip3) scanStatsss          
+      SPRThreeEnv scanStatsss inptName1 spread1
+                              inptName2 spread2
+                              inptName3 spread3
+                  (mScanStatsss, nAlts) -> topRow <> "\n" <> TL.intercalate "\n"
+        (zipWith stitch2 inputRows dataRows)
         where
-          stopDsBody = inCF $ renderStopDistribution <$> stopDs
-          phDistsBody = inCF $ renderPhDistribution <$> phDists
-          nodeStatsBody = inCF $ renderScanNodeStats <$> nodeStats
-      SPREnvKDOE scanStatss -> stopDsPreface <> "\n" <> stopDssBody <> "\n" <>
-        phDistsPreface <> "\n" <> phDistssBody <> "\n" <> nodeStatsPreface <>
-        "\n" <> nodeStatssBody
-        where
-          stopDssBody = inCF2 $ renderStopDistribution <<$>> stopDss
-          phDistssBody = inCF2 $ renderPhDistribution <<$>> phDistss
-          nodeStatssBody = inCF2 $ renderScanNodeStats <<$>> nodeStatss
-          (stopDss, phDistss, nodeStatss) = unzip3 scanStatss
-      SPRTwoEnvWithoutKDOE scanStatss -> stopDsPreface <> "\n" <> stopDssBody <>
-        "\n" <> phDistsPreface <> "\n" <> phDistssBody <> "\n" <>
-        nodeStatsPreface <> "\n" <> nodeStatssBody
-        where
-          stopDssBody = inCF2 $ renderStopDistribution <<$>> stopDss
-          phDistssBody = inCF2 $ renderPhDistribution <<$>> phDistss
-          nodeStatssBody = inCF2 $ renderScanNodeStats <<$>> nodeStatss
-          (stopDss, phDistss, nodeStatss) = unzip3 scanStatss
-      SPRTwoEnvWithKDOE scanStatsss -> stopDsPreface <> "\n" <> stopDsssBody <>
-        "\n" <> phDistsPreface <> "\n" <> phDistsssBody <> "\n" <>
-        nodeStatsPreface <> "\n" <> nodeStatsssBody
-        where
-          stopDsssBody = inCF3Fmap renderStopDistribution stopDsss
-          phDistsssBody = inCF3Fmap renderPhDistribution phDistsss
-          nodeStatsssBody = inCF3Fmap renderScanNodeStats nodeStatsss
-          (stopDsss, phDistsss, nodeStatsss) =(unzip3 . fmap unzip3) scanStatsss
-      SPRThreeEnv scanStatsss mScanStatsss -> "Wildtype stats:\n" <>
-        wildTypeBody <> "\nMutant stats:\n" <> mutantBody
-        where
-          wildTypeBody = stopDsPreface <> "\n" <> stopDsssBody <> "\n" <>
-            phDistsPreface <> "\n" <> phDistsssBody <> "\n" <> nodeStatsPreface
-            <> "\n" <> nodeStatsssBody
-          stopDsssBody = inCF3Fmap renderStopDistribution stopDsss
-          phDistsssBody = inCF3Fmap renderPhDistribution phDistsss
-          nodeStatsssBody = inCF3Fmap renderScanNodeStats nodeStatsss
-          (stopDsss, phDistsss, nodeStatsss) =(unzip3 . fmap unzip3) scanStatsss
-          mutantBody = case mScanStatsss of 
-            Nothing -> ""
-            Just mutantScanStatsss -> stopDsPreface <> "\n"
-              <> mStopDsssBody <> "\n" <> phDistsPreface <> "\n" <>
-              mPhDistsssBody <> "\n" <> nodeStatsPreface <> "\n" <>
-              mNodeStatsssBody
-              where
-                mStopDsssBody = inCF3Fmap renderStopDistribution mStopDsss
-                mPhDistsssBody = inCF3Fmap renderPhDistribution mPhDistsss
-                mNodeStatsssBody = inCF3Fmap renderScanNodeStats mNodeStatsss
-                (mStopDsss, mPhDistsss, mNodeStatsss) =
-                  (unzip3 . fmap unzip3) mutantScanStatsss
-    stopDsPreface = "Stop Phenotype Occurrence Stats: "
-    phDistsPreface = "Phenotype Prevalence Stats: "
-    nodeStatsPreface = "DMNode State Stats: "
-    inCF3Fmap x y = (inCF3 . (fmap . fmap . fmap) x) y
+          dataRows = zipWith3 stitch3 phStopDataRows phDataRows nodeDataRows
+          phStopDataRows = (concat2 . fmap3 mkPhStopMapDataRow) stopDsss
+          phDataRows = (concat2 . fmap3 mkPhMapDataRow) phDistsss
+          nodeDataRows = (concat2 . fmap3 mkNodeMapDataRow) nodeStatssss
+          inputRows
+            | isNothing mScanStatsss = TL.intercalate ", " <$> inputRowTs
+            | otherwise = TL.intercalate ", " <$> doubledInptRTs
+          doubledInptRTs = ((addWT <$> inputRowTs) <> (addMUT <$> inputRowTs))
+          addMUT ts = ts <> ["MUT"]
+          addWT ts = ts <> ["WT"]
+          inputRowTs = showtl <<$>> (sequenceA [spread1, spread2, spread3])
+          topRow :: TL.Text
+          topRow = (maybe "" . maybe "") (mkTopRow nNames) mmScanStat
+          mmScanStat ::  Maybe (Maybe ScanStats)
+          mmScanStat = ((fmap . fmap) fst . fmap fst . L.uncons . fmap L.uncons)
+                        scanStatsss
+          nNames
+            | null nAlts = [inptName1, inptName2, inptName3]
+            | otherwise = [inptName1, inptName2, inptName3, "Mutation Status"]
+          (stopDsss, phDistsss, nodeStatssss) =
+            ((unzip3 . fmap unzip3) scanStatsss) <> mTripletsss
+          mTripletsss = maybe ([],[],[]) (unzip3 . fmap unzip3) mScanStatsss
+    concat2 = concat . concat
+    fmap3 = fmap . fmap . fmap
+    stitch2 xs ys = xs <> ", " <> ys
+    stitch3 phSDR phDR nDR = phSDR <> ", " <> phDR <> ", " <> nDR
+    mergeLockP (lN, lockV) = lN <> ":" <> showt lockV
 
 -- Useful recursive intercalation functions:
 inCF :: [TL.Text] -> TL.Text
@@ -1089,28 +1108,30 @@ inCF3 = inCF2 . (fmap . fmap) inCF
 
 inCF4 :: [[[[TL.Text]]]] -> TL.Text
 inCF4 = inCF3 . (fmap . fmap . fmap) inCF
- 
-renderStopDistribution :: StopDistribution -> TL.Text
-renderStopDistribution (stopMap, noStopFrac) =
-    "Fraction of runs not Phenotype stopped: " <> showtl noStopFrac <> "\n" <>
-    "Run stop fractions by Phenotype:\n" <> mapTL
-    where
-        mapTL = (TL.intercalate ", " . fmap pairF . Map.toList) stopMap
-        pairF (phN, phFrac) = showtl phN <> ":" <> showtl phFrac
 
-renderPhDistribution :: PhDistribution -> TL.Text
-renderPhDistribution phDistMap = "Run Phenotype prevalence:\n" <> mapTL
-    where
-        mapTL = (TL.intercalate ", " . fmap pairF . Map.toList) phDistMap
-        pairF (phN, phFrac) = showtl phN <> ":" <> showtl phFrac
+mkPhStopMapDataRow :: StopDistribution -> TL.Text
+mkPhStopMapDataRow (stopDM, noStopFrac) = (showtl noStopFrac) <> ", " <>
+    mkPhMapDataRow stopDM
 
-renderScanNodeStats :: ScanNodeStats -> TL.Text
-renderScanNodeStats nodeStatMap =
-    "Run DMNode average and standard deviations:\n" <> mapTL
+mkPhMapDataRow :: PhDistribution -> TL.Text
+mkPhMapDataRow = TL.intercalate ", " . fmap showtl . Map.elems
+
+mkNodeMapDataRow :: ScanNodeStats -> TL.Text
+mkNodeMapDataRow = TL.intercalate ", " . fmap (showtl . fst) . Map.elems
+
+mkTopRow :: [NodeName]
+         -> ([StopDistribution], [PhDistribution], [ScanNodeStats])
+         -> TL.Text
+mkTopRow nNames (stopDs, phDists, nodeStats) = TL.intercalate ", " $
+    [nNamesT, "noStop", phStopTopRow, phTopRow, nodeTopRow]
     where
-        mapTL = (TL.intercalate ", " . fmap pairF . Map.toList) nodeStatMap
-        pairF (nName, (nAvg, nStdDev)) = showtl nName <> ": (" <> showtl nAvg <>
-            ", " <> showtl nStdDev <> ")"
+        nNamesT = (TL.intercalate ", " . fmap TL.fromStrict) nNames
+        phStopTopRow = maybe "" phStopTopRowF (L.uncons stopDs)
+        phStopTopRowF = mapTRF . fst
+        phTopRow = mkMapTopRow phDists
+        nodeTopRow = mkMapTopRow nodeStats
+        mkMapTopRow maps = maybe "" mapTRF (L.uncons maps)
+        mapTRF = TL.intercalate ", " . fmap TL.fromStrict . Map.keys . fst
 
 -- Render the unprocessed recsults of a DMScan. 
 renderRawScanResult :: ModelMapping

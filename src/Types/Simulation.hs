@@ -138,6 +138,10 @@ type PNStepper' = LayerVec -> StdGen -> (LayerVec, StdGen)
 -- Asynchronous, deterministic (noisy in which DMNode is selected to update at a
 -- time, but deterministic in that no DMNode slips), non-monadic. 
 type PAStepper' = LayerVec -> StdGen -> (LayerVec, StdGen)
+-- Like PAStepper', but produces a LayerVec with only one DMNode updated,
+-- non-monadic. 
+-- type PASingleStepper' = LayerVec -> StdGen -> (LayerVec, StdGen)
+
 -- Asynchronous, deterministic (noisy in which DMNode is selected to update at a
 -- time, but deterministic in that no DMNode slips), monadic. 
 -- type PAStepper = LayerVec -> Simulation LayerVec

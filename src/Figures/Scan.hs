@@ -329,7 +329,7 @@ xTitleColumn exMeta xAxisName xAxisValue (layout:layouts) = titledLayout:layouts
                 KDOEX -> xAxisName <> "@" <> fpShow (100 * xAxisValue) <> "%"
             _ -> ""
         fpShow :: Double -> String
-        fpShow = printf "%.0f"
+        fpShow = printf "%.2f"
 
 -- Add y-axis titles from the right Layouts in a row of an EnvKDOE Scan. 
 stripLRows :: [Layout PlotIndex Double]

@@ -975,6 +975,8 @@ linkTypeParse = lexeme $ rword "LinkType" >>
             <|> Acetylation          <$ rword "Acetylation"
             <|> Deacetylation        <$ rword "Deacetylation"
             <|> Hydroxylation        <$ rword "Hydroxylation"
+            <|> Oxidation            <$ rword "Oxidation"
+            <|> Reduction            <$ rword "Reduction"
             )
         )
     <|>

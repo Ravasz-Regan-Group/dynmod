@@ -994,12 +994,12 @@ scRunDiaIO fPath cMap mM mL exMeta (attID, (bc, scPrep)) = do
         BSFgs stopDFig timeInSwitchFigs avgNValueFigs = baseScDiaF scanStats
         flatFigs = stopDFig : (timeInSwitchFigs <> avgNValueFigs)
       mapM_ (simpleSCWrite bcAbsDir) flatFigs
-    SPRKDOE scanStats -> do
+    SPRKDOE scanStats _ _ -> do
       let
         BSFgs stopDFig timeInSwitchFigs avgNValueFigs = baseScDiaF scanStats
         flatFigs = stopDFig : (timeInSwitchFigs <> avgNValueFigs)
       mapM_ (simpleSCWrite bcAbsDir) flatFigs
-    SPREnvKDOE scanStatss -> do
+    SPREnvKDOE scanStatss _ _ _ _ -> do
       let
         swFig = envKDOESWDia phCMap switchMap exMeta scanStatss
         nodeFig = envKDOENodeDia cMap mL exMeta scanStatss
@@ -1007,13 +1007,13 @@ scRunDiaIO fPath cMap mM mL exMeta (attID, (bc, scPrep)) = do
             [] -> [("switches", swFig)]
             _ -> [("switches", swFig), ("nodes", nodeFig)]
       mapM_ (simpleSCWrite bcAbsDir) flatFigs
-    (SPRTwoEnvWithoutKDOE scanStatss) -> do
+    SPRTwoEnvWithoutKDOE scanStatss _ _ _ _ -> do
       let
         (stopPercentFigs, switchHMFigs, nodeHMFigs) = 
           scHeatMapDias mL overLayVs switchMap exMeta scanStatss
         flatFigs = stopPercentFigs <> switchHMFigs <> nodeHMFigs
       mapM_ (simpleSCWrite bcAbsDir) flatFigs
-    (SPRTwoEnvWithKDOE scanStatsss) -> do
+    SPRTwoEnvWithKDOE scanStatsss _ _ _ _ _ _ -> do
 --   These L.transposes are so that the KDOE is at the top level, so that we
 --   may generate the figures. 
       let
@@ -1038,7 +1038,7 @@ scRunDiaIO fPath cMap mM mL exMeta (attID, (bc, scPrep)) = do
         flatFigs = stopDFigs <> switchHMFigs <> nodeHMFigs
       mapM_ (simpleSCWrite bcAbsDir) flatFigs
 --  Take care to distinguish between when [WildTypeVsMutantAlt] are [] and not.
-    (SPRThreeEnv wTriple mTriple) -> case mTriple of
+    SPRThreeEnv wTriple _ _ _ _ _ _ (mTriple, _) -> case mTriple of
       Just mutantTriple -> do
         let
           (stopPlotFigs, swFigs, nFigs) = scDifferenceHeatMapDia mL overLayVs

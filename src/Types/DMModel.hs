@@ -493,6 +493,8 @@ data LinkType =   Undefined_LT
                 | Acetylation
                 | Deacetylation
                 | Hydroxylation
+                | Oxidation
+                | Reduction
                   deriving (Show, Eq, Ord, Bounded, Enum)
 
 instance Texy LinkType where
@@ -529,6 +531,8 @@ instance Texy LinkType where
     texy Acetylation          = (footnotesize . fromLaTeX . TeXRaw) "Acet"
     texy Deacetylation        = (footnotesize . fromLaTeX . TeXRaw) "Deacet"
     texy Hydroxylation        = (footnotesize . fromLaTeX . TeXRaw) "-OH"
+    texy Oxidation        = (footnotesize . fromLaTeX . TeXRaw) "Ox"
+    texy Reduction        = (footnotesize . fromLaTeX . TeXRaw) "Rx"
 
 instance TextShow LinkType where
     showb Undefined_LT = showbLitString "Undefined_LT"
@@ -562,6 +566,8 @@ instance TextShow LinkType where
     showb Acetylation = showbLitString "Acetylation"
     showb Deacetylation = showbLitString "Deacetylation"
     showb Hydroxylation = showbLitString "Hydroxylation"
+    showb Oxidation = showbLitString "Oxidation"
+    showb Reduction = showbLitString "Reduction"
 
 type EntrezGeneID = Int
 type NodeName = T.Text

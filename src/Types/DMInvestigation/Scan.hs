@@ -120,11 +120,16 @@ data ScanResult = SKREnv [[Timeline]]
 -- Prepped data for making scan figures and writing out the results of a Scan. 
 data ScanPrep =
       SPREnv ScanStats NodeName [Double]
-    | SPRKDOE ScanStats
-    | SPREnvKDOE [ScanStats]
-    | SPRTwoEnvWithoutKDOE [ScanStats]
-    | SPRTwoEnvWithKDOE [[ScanStats]]
-    | SPRThreeEnv [[ScanStats]] (Maybe [[ScanStats]])
+    | SPRKDOE ScanStats [(NodeName, NodeState)] [Double]
+    | SPREnvKDOE [ScanStats] NodeName [Double] [(NodeName, NodeState)] [Double]
+    | SPRTwoEnvWithoutKDOE [ScanStats] NodeName [Double] NodeName [Double]
+    | SPRTwoEnvWithKDOE [[ScanStats]] NodeName [Double]
+                                      NodeName [Double]
+                                      [(NodeName, NodeState)] [Double]
+    | SPRThreeEnv [[ScanStats]] NodeName [Double]
+                                NodeName [Double]
+                                NodeName [Double]
+                  (Maybe [[ScanStats]], [NodeAlteration])
     deriving (Eq, Show)
 -- the basic unit of statistics that we collect for Scans. Represents a single
 -- dimension of ScanVariations. 
@@ -565,30 +570,37 @@ runScanPrep lInfo scanEx gen (bc, att) = case scanKind scanEx of
       res = paraDSMap1 (uncurry rVarF) seedVPs
       (newGen, seedVPs) = L.mapAccumL genPair gen envVars
       envVars = mkEnvVars intEnv
-  IntKDOESc intKDOE _ _ -> (newGen, (bc, SPRKDOE (mconcat res)))
+  IntKDOESc intKDOE lockNodes probValues ->
+    (newGen, (bc, SPRKDOE (mconcat res) lockNodes probValues))
     where
       res = paraDSMap1 (uncurry rVarF) seedVPs
       (newGen, seedVPs) = L.mapAccumL genPair gen kdoeVars
       kdoeVars = mkKDOEVars intKDOE
-  IntEnvKDOEScan intEnv _ _ intKDOE _ _ xAx ->
-    (newGen, (bc, SPREnvKDOE concatRuns))
+  IntEnvKDOEScan intEnv inptName spread intKDOE lockNodes probValues xAx ->
+    (newGen, (bc, SPREnvKDOE concatRuns inptName spread lockNodes probValues))
     where
       concatRuns = mconcat <$> res
       res = paraDSMap2 (uncurry rVarF) seedVPs
-      (newGen, seedVPs) = (L.mapAccumL . L.mapAccumL)
-            genPair gen variations
+      (newGen, seedVPs) = (L.mapAccumL . L.mapAccumL) genPair gen variations
       variations = case xAx of
         EnvX -> fmap (kdoeSpread intKDOE) (mkEnvVars intEnv)
         KDOEX -> fmap (envSpread intEnv) (mkKDOEVars intKDOE)
-  IntTwoDEnvScan intEnv1 _ _ intEnv2 _ _ Nothing ->
-    (newGen, (bc, SPRTwoEnvWithoutKDOE (mconcat <$> res)))
+  IntTwoDEnvScan intEnv1 inptName1 spread1 intEnv2 inptName2 spread2 Nothing ->
+    (newGen, (bc, SPRTwoEnvWithoutKDOE (mconcat <$> res)
+                                        inptName1 spread1
+                                        inptName2 spread2))
     where
         res = paraDSMap2 (uncurry rVarF) seedVPs
         (newGen, seedVPs) = (L.mapAccumL . L.mapAccumL)
             genPair gen variations
         variations = fmap (envSpread intEnv1) (mkEnvVars intEnv2)
-  IntTwoDEnvScan intEnv1 _ _ intEnv2 _ _ (Just (intKDOE, _, _)) ->
-    (newGen, (bc, SPRTwoEnvWithKDOE (mconcat <<$>> res)))
+  IntTwoDEnvScan intEnv1 inptName1 spread1
+                 intEnv2 inptName2 spread2
+                 (Just (intKDOE, lockNodes, probValues)) ->
+    (newGen, (bc, SPRTwoEnvWithKDOE (mconcat <<$>> res)
+                                     inptName1 spread1
+                                     inptName2 spread2
+                                     lockNodes probValues))
     where
         res = paraDSMap3 (uncurry rVarF) seedVPs
         (newGen, seedVPs) = (L.mapAccumL . L.mapAccumL . L.mapAccumL)
@@ -596,8 +608,15 @@ runScanPrep lInfo scanEx gen (bc, att) = case scanKind scanEx of
         vars = (fmap . fmap) (kdoeSpread intKDOE) tier2
         tier2 = fmap (envSpread intEnv1) tier1
         tier1 = mkEnvVars intEnv2
-  IntThreeDEnvScan intEnv1 _ _ intEnv2 _ _ intEnv3 _ _ intNAlts _ ->
-    (newGen, (bc, SPRThreeEnv (force concatRes) (force concatResWMutations)))
+  IntThreeDEnvScan intEnv1 inptName1 spread1
+                   intEnv2 inptName2 spread2
+                   intEnv3 inptName3 spread3
+                   intNAlts nAlts ->
+    (newGen, (bc,
+      SPRThreeEnv (force concatRes) inptName1 spread1
+                                    inptName2 spread2
+                                    inptName3 spread3
+                  (force concatResWMutations, nAlts)))
     where
         concatResWMutations = (fmap . fmap . fmap) mconcat resWMutations
         concatRes = mconcat <<$>> res

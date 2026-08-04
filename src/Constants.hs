@@ -1304,6 +1304,8 @@ lTDesc RNAi = "This process represents inhibitory binding of cytoplasmic mRNAs b
 lTDesc Acetylation = "Acetylation"
 lTDesc Deacetylation = "Deacetylation"
 lTDesc Hydroxylation = "Hydroxylation"
+lTDesc Oxidation = "Oxidation"
+lTDesc Reduction = "Reduction"
 
 -- Official descriptions of the various LinkEffects
 lEDesc :: LinkEffect -> T.Text
