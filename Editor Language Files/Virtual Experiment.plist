@@ -67,6 +67,15 @@
 		<string>ValuesOnHeatMap</string>
 		<string>ScanNodes</string>
 		<string>ScanName</string>
+		<string>ClusterName</string>
+        <string>TimeWindows</string>
+        <string>NodeResponses</string>
+        <string>PhenotypeResponses</string>
+        <string>GeneralNotes</string>
+        <string>MatchComment</string>
+        <string>EnvironmentalDefault</string>
+        <string>AllFigures</string>
+        <string>FailureFigures</string>
 	</array>
 	<key>BBLMPredefinedNameList</key>
 	<array>
@@ -85,6 +94,10 @@
 		<string>EnvKDOEScan</string>
 		<string>TwoDEnvScan</string>
 		<string>ThreeDEnvScan</string>
+		<string>Validation</string>
+        <string>ObservationPair</string>
+        <string>ValidationOutput</string>
+
 	</array>
 	<key>Language Features</key>
 	<dict>
