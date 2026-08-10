@@ -1367,6 +1367,8 @@ vexKeyword = [ "DMMSFile"
              , "EnvironmentalDefault"
              , "AllFigures"
              , "FailureFigures"
+             , "PMID"
+             , "CellTypes"
              ]
 
 vexPredefined ::[T.Text]
@@ -1388,4 +1390,5 @@ vexPredefined = [ "LayerParameters"
                 , "Validation"
                 , "ObservationPair"
                 , "ValidationOutput"
+                , "MatchComments"
                 ]

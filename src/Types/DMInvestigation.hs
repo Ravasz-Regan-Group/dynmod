@@ -42,6 +42,14 @@ module Types.DMInvestigation
     , VEXInvestigationInvalid(..)
 --     , LayerResult(..)
 --     , ExperimentResult(..)
+    , ValidationOutput(..)
+    , PaperValidation(..)
+    , PMID
+    , ObservationPair(..)
+    , VEXObservationPair
+    , NodeResponse(..)
+    , PhenotypeResponse(..)
+    , Response(..)
     , FigKinds(..)
     , defFigKinds
     , DoNodeTimeCourse

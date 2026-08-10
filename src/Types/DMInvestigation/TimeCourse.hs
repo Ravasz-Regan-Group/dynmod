@@ -161,6 +161,7 @@ mkTimeCourse mM mL (GeneralTC
     inEnv
     expStep
     vexPlss
+    mPVal
     (VEXTCCMeta exReps fkds mPRMNGSeed mExpNm doWriteRs)) =
     TCExp <$> expMeta
           <*> mkAttFilter mM mL inEnv

@@ -626,6 +626,7 @@ renderTCVEXExperiment tcExp = case tcExp of
     GeneralTC inEnv 
               expStep
               vexPlss
+              mPVal
              (VEXTCCMeta exReps fkds mPRMNGSeed mExNm doWriteRs) ->
         vexWrap "GeneralExperiment" bLines $ Just $
             TL.fromStrict (fromJust mExNm)
@@ -638,6 +639,7 @@ renderTCVEXExperiment tcExp = case tcExp of
                 , renderExperimentStep expStep
                 , renderInitialEnvironment inEnv
                 , renderFigKinds fkds
+                , maybe "" renderPaperValidation mPVal
                 ] <> fmap renderVEXInputPulse vexPlss
     Pulse1 (t_0, t_end) inEnv dur (pName, pState)
         (VEXTCCMeta exReps fkds mPRMNGSeed mManualName doWriteRs) ->
@@ -763,6 +765,8 @@ renderFigKinds fgKinds
 
 renderTList :: [T.Text] -> TL.Text
 renderTList = TL.fromStrict . T.intercalate ", "
+
+renderPaperValidation :: PaperValidation
 
 renderVEXInputPulse :: VEXInputPulse -> TL.Text
 renderVEXInputPulse (VEXInPt vexRIC vexNodeAlts vexDur) =

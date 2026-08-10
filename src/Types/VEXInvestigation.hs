@@ -5,10 +5,11 @@ module Types.VEXInvestigation where
 import Utilities
 import Types.DMModel
 import Types.Simulation
-import qualified Data.Text as T
 import TextShow
 import TextShow.Data.Char (showbLitString)
 import Types.Figures
+import qualified Data.Text as T
+import qualified Data.List.NonEmpty as NL
 
 -- Parsed types from VEX files, before validation with a parsed DMMS file.
 
@@ -19,6 +20,7 @@ data VEXLayerExpSpec = VEXLayerExpSpec {
     , sampling :: Sampling
     , vexISpaceSpec :: Maybe ISFSpec -- Should dynmod create a 5D figure?
     , vexExperiments :: [VEXExperiment]
+    , vexValidationOP :: Maybe ValidationOutput
     } deriving (Eq, Show)
 
 -- How should dynmod handle finding or loading the attractors of the DMModel?
@@ -45,6 +47,7 @@ data VEXTimeCourse =
     GeneralTC InitialEnvironment
               ExperimentStep
              [VEXInputPulse]
+             (Maybe PaperValidation)
               VEXTCCommonMeta
 -- A parsed Pulse1{}.
     | Pulse1 (Duration, Duration) -- t_0 and t_end
@@ -86,6 +89,96 @@ data VEXInputPulse = VEXInPt
     , vexNodeAlterations :: [NodeAlteration]
     , vexInputDuration :: Duration
     } deriving (Eq, Show)
+
+-- A PaperValidation is a validation of our model against a paper, referenced
+-- by PubMed ID and using at least one figure as our basis of comparison. A VEX
+-- file may have a PaperValidation attached to any of its General TimeCourse
+-- experiments,but if any PaperValidations exist, there must also be a
+-- ValidationOutput in its local VEXLayerExpSpec, to coordinate what figures get
+-- produced from the PaperValidation checks. 
+
+data ValidationOutput :: ValidationOutput {
+-- The inputs, and their states, which are set as the default across all of the
+-- PaperValidations in the VEX file, so we know to display any chages to this
+-- default environment in output figures. As a reminder: some inputs are
+-- composed of mutiple boolean DMNodes as opposed to a single integer valued
+-- DMNodes for bullshit legacy reasons. 
+      envDefault :: [[(NodeName, NodeState)]]
+    , doAllFigures :: Bool
+    , doFailureFigures :: Bool
+    } deriving (Eq, Show)
+
+data PaperValidation = PaperValidation {
+      obsPairs :: NL.NonEmpty ObservationPair -- Must not be empty
+    , pValPMID :: PMID
+    , pValCellTypes :: T.Text -- The cell types involved in this paper
+    } deriving (Eq, Show)
+
+-- data PaperValidationInvalid =
+--       ValidationOutputWithNoPaperValidations
+--     | PaperValidationsWithNoValidationOutput
+--     deriving (Eq, Show)
+
+type PMID = Int -- PubMed ID
+
+-- An ObservationPair is an encoding of a figure from a paper, that we will
+-- check when we run the GeneralTC it is attached to. 
+-- The [NodeResponse] and [PhenotypeResponse] may not both be empty. 
+data ObservationPair = ObservationPair {
+      obsPairName :: T.Text
+    , timeWindows :: (Int, Int)
+    , nodeResponses :: [NodeResponse]
+    , phenotypeResponses :: [PhenotypeResponse]
+    , obsPairNotes :: T.Text
+    } deriving (Eq, Show)
+
+-- data ObervationPairInvalid =
+--       MissingNodeResponsesAndPhenotypeResponses
+--     | DuplicateNodeResponseNames [NodeName]
+--     | DuplicatePhResponseNames [PhenotypeName]
+--     | DuplicatedMatchCommentReferences [T.Text]
+--     | UnmatchedNamesInMatchComments [T.Text]
+--     | ObservationTimeWindowsIdentical (Int, Int)
+--     deriving (Eq, Show)
+
+-- We don't know which NodeResponses or PhenotypeResponse will have 
+-- MatchComments in the VEX file, so the initial parse puts them in the
+-- VEXObservationPair
+data VEXObservationPair = VEXObservationPair 
+    T.Text -- vexObsPairName
+    (Int, Int) -- timeWindows
+    [NodeResponse] -- nodeResponses
+    [PhenotypeResponse] -- phenotypeResponses
+    T.Text -- GeneralNotes
+    [(T.Text, T.Text)] -- [DMNode or Phenotype name and their MatchComment]
+    deriving (Eq, Show)
+
+data NodeResponse = NodeResponse {
+      nRespName :: NodeName
+    , nRespResponse :: Response
+    , nRespFigureRef :: T.Text
+    , nRespFigComment :: T.Text
+    , nMatchComment :: Maybe T.Text
+    } deriving (Eq, Show)
+
+data PhenotypeResponse = PhenotypeResponse {
+      phRespSwitch :: SwitchName
+    , phRespName :: PhenotypeName
+    , phRespResponse :: Response
+    , phRespFigureRef :: T.Text
+    , phRespFigComment :: T.Text
+    , phMatchComment :: Maybe T.Text
+    } deriving (Eq, Show)
+
+-- The expected response of the observed DMNode or Phenotype to the experiment. 
+data Response = Up
+              | UpSmall
+              | UpNs
+              | Down
+              | DownSmall
+              | DownNs
+              | NoChange
+              deriving (Eq, Show)
 
 -- Scans
 data VEXScan = VEXScan
@@ -195,7 +288,7 @@ data KDOEScan =
 -- vexExpStepper extracts the ExperimentStep for us. 
 
 vexExpStepper :: VEXExperiment -> ExperimentStep
-vexExpStepper (VXTC (GeneralTC _ expStep _ _)) = expStep
+vexExpStepper (VXTC (GeneralTC _ expStep _ _ _)) = expStep
 vexExpStepper (VXTC _) = SynchronousExpStepper
 vexExpStepper (TXSC (VEXScan _ _ _ _ _ _ _ _ expStep _ _)) = expStep
 
@@ -270,6 +363,14 @@ data VEXInvestigationInvalid =
     | MismatchedStopPhenotypes [(PhenotypeName, NodeName, T.Text)]
     | LoopStopPhenotypes [NodeName]
     | EmptyScanSwitchesAndScanNodes
+    | ValidationOutputWithNoPaperValidations
+    | PaperValidationsWithNoValidationOutput
+    | MissingNodeResponsesAndPhenotypeResponses
+    | DuplicateNodeResponseNames [NodeName]
+    | DuplicatePhResponseNames [PhenotypeName]
+    | DuplicatedMatchCommentReferences [T.Text]
+    | UnmatchedNamesInMatchComments [T.Text]
+    | ObservationTimeWindowsIdentical (Int, Int)
     deriving (Eq, Show, Ord)
 
 vexErrorPrep :: VEXInvestigationInvalid -> T.Text

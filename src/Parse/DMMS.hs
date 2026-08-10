@@ -1244,7 +1244,7 @@ citeKeyParse = hlexeme (p >>= check)
 
 -- When we parse citations out of a Description or Note, the error reporting
 -- needs to be in pullCitations, or else the skipManyTill in that function will
--- clobber and error I report here. Thus we need a version of citeKeyParse that
+-- clobber any error I report here. Thus we need a version of citeKeyParse that
 -- doesn't check for Keywords. 
 citeKeyParse' :: Parser BibTeXKey
 citeKeyParse' = (lexeme . try) (T.pack <$> ((:) <$> (letterChar <|> char '_')

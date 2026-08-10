@@ -76,6 +76,8 @@
         <string>EnvironmentalDefault</string>
         <string>AllFigures</string>
         <string>FailureFigures</string>
+        <string>PMID</string>
+        <string>CellTypes</string>
 	</array>
 	<key>BBLMPredefinedNameList</key>
 	<array>
@@ -97,6 +99,7 @@
 		<string>Validation</string>
         <string>ObservationPair</string>
         <string>ValidationOutput</string>
+        <string>MatchComments</string>
 
 	</array>
 	<key>Language Features</key>
