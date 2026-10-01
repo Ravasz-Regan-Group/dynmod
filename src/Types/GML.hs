@@ -31,6 +31,7 @@ import qualified Data.Vector.Unboxed as U
 import qualified Data.Text as T
 import qualified Data.Char as C
 import qualified Data.List as L
+import Data.Maybe (mapMaybe)
 
 -- Define our internal representation of a Graph Modeling Language object. Note
 -- that a GKey should start with an alphabetic character and only have
@@ -94,9 +95,10 @@ nodeCheck g
         errs        = errorRollup testResults
         testResults = [ noGraphs nodes
                       ]
-        nodes = (\(_, (GList x)) -> x)
-            <$> (filter (\(k, _) -> k == "node") graph)
+        nodes = mapMaybe pullGList (filter (\(k, _) -> k == "node") graph)
         graph = (filter (\(k, _) -> k == "graph") g)
+        pullGList (_, (GList x)) = Just x
+        pullGList _ = Nothing
 
 noGraphs :: [GML] -> Validation InvalidGML [GML]
 noGraphs g
@@ -119,25 +121,30 @@ gmlValidate g
 
 -- Extract the GML inside the ("graph", GList GML) pair in a parsed gml file.
 gmlGraph :: GML -> GML
-gmlGraph gml = let [(_, GList g)] = (filter (\(k, _) -> k == "graph") gml)
-               in g
+gmlGraph gml = case filter (\(k, _) -> k == "graph") gml of
+    [(_, GList g)] -> g
+    _ -> []
 
 
 -- Utilities on GML nodes:
 -- Extract the GMLs inside the ("node", GList GML) pairs in an graph gml file.
 gmlNodes :: GML -> [GML]
-gmlNodes gml = (\(_, (GList x)) -> x) <$> nodes
+gmlNodes gml = mapMaybe pullNodes nodes
     where
+        pullNodes (_, (GList x)) = Just x
+        pullNodes _ = Nothing
         nodes = filter (\(k, _) -> k == "node") graph
         graph = gmlGraph gml
 
 gmlNodeID :: GML -> Int
-gmlNodeID gmlN = let [(_, GInt i)] = (filter (\(k, _) -> k == "id") gmlN)
-                 in i
+gmlNodeID gmlN = case filter (\(k, _) -> k == "id") gmlN of
+    [(_, GInt i)] -> i
+    _ -> (-1)
 
 gmlNodeName :: GML -> T.Text
-gmlNodeName gmlN = let [(_, GStr i)] = (filter (\(k, _) -> k == "label") gmlN)
-                   in i
+gmlNodeName gmlN = case filter (\(k, _) -> k == "label") gmlN of
+    [(_, GStr i)] -> i
+    _ -> ""
 
 gmlCoords :: GML -> U.Vector Double
 gmlCoords gmlN = U.fromList [x, y]
@@ -145,9 +152,11 @@ gmlCoords gmlN = U.fromList [x, y]
         x = case head $ filter (\(k, _) -> k == "x") gmlGr of
             (_, GReal xReal) -> xReal
             (_, GInt xInt)  -> (fromIntegral xInt :: Double)
+            _ -> 0
         y = case head $ filter (\(k, _) -> k == "y") gmlGr of
             (_, GReal yReal) -> yReal
             (_, GInt yInt)  -> (fromIntegral yInt :: Double)
+            _ -> 0
         gmlGr = gmlGraphics gmlN
 
 gmlColor :: GML -> CO.Colour Double
@@ -156,14 +165,14 @@ gmlColor gmlN
     | otherwise       = gmlFill (gmlGraphics gmlN)
 
 gmlGraphics :: GML -> GML
-gmlGraphics gmlN =
-    let [(_, GList i)] = (filter (\(k, _) -> k == "graphics") gmlN)
-    in i
+gmlGraphics gmlN = case filter (\(k, _) -> k == "graphics") gmlN of
+    [(_, GList i)] -> i
+    _ -> []
 
 gmlLabelGraphics :: GML -> GML
-gmlLabelGraphics gmlN =
-    let [(_, GList i)] = (filter (\(k, _) -> k == "LabelGraphics") gmlN)
-    in i
+gmlLabelGraphics gmlN = case filter (\(k, _) -> k == "LabelGraphics") gmlN of
+    [(_, GList i)] -> i
+    _ -> []
 
 gmlIsGroup :: GML -> Bool
 gmlIsGroup gmlN = case L.lookup "isGroup" gmlN of
@@ -173,19 +182,26 @@ gmlIsGroup gmlN = case L.lookup "isGroup" gmlN of
 -- The following extract the fill color from the Graphics or LabelGraphics in a
 -- node GML
 gmlFill :: GML -> CO.Colour Double
-gmlFill gmlG = let [(_, GStr i)] = (filter (\(k, _) -> k == "fill") gmlG)
-               in SCO.sRGB24read $ T.unpack i
+gmlFill gmlG = case filter (\(k, _) -> k == "fill") gmlG of
+    [(_, GStr i)] -> SCO.sRGB24read $ T.unpack i
+    _ -> SCO.sRGB24 148 17 0 -- Erzsó red
 
 -- Utilities on GML edges
 -- Extract the GMLs inside the ("edge", GList GML) pairs in a parsed gml file.
 gmlEdges :: GML -> [GML]
-gmlEdges gml = (\(_, (GList x)) -> x) <$> edges
+gmlEdges gml = mapMaybe pullEdges edges
     where
+        pullEdges (_, (GList x)) = Just x
+        pullEdges _ = Nothing
         edges = filter (\(k, _) -> k == "edge") graph
         graph = gmlGraph gml
 
 gmlEdgeIDs :: GML -> (Int, Int)
 gmlEdgeIDs gml = (i, k)
     where
-        [(_, GInt i)] = (filter (\(x, _) -> x == "source") gml)
-        [(_, GInt k)] = (filter (\(y, _) -> y == "target") gml)
+        i = case filter (\(x, _) -> x == "source") gml of
+            [(_, GInt j)] -> j
+            _ -> (-1)
+        k = case filter (\(x, _) -> x == "source") gml of 
+            [(_, GInt l)] -> l
+            _ -> (-1)

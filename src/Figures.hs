@@ -2,10 +2,10 @@
 {-# LANGUAGE FlexibleContexts #-}
 
 module Figures 
-    ( BCExpFigures(..)
-    , ScanExpFigure(..)
+    ( -- BCExpFigures(..)
+      ScanExpFigure(..)
     , BaseScanFigs(..)
-    , ExperimentFigures(..)
+    -- , ExperimentFigures(..)
     , attractorESpaceFigure
     , attractorGrid
     , attractorHeatMapDia
@@ -31,6 +31,7 @@ module Figures
     , envKDOESWDia
     , baseScDia
     , needOverlays
+    , expMimicDia
     ) where
 
 import Types.DMModel
@@ -42,6 +43,7 @@ import Figures.InputSpaceFigure
 import Figures.TimeCourse
 import Figures.BarCharts
 import Figures.Scan
+import Figures.PaperValidation
 import Diagrams.Prelude
 import Diagrams.Backend.Cairo
 import qualified Data.Vector as B
@@ -51,18 +53,18 @@ import Data.Vector.Split (splitPlaces)
 import Statistics.Sample (meanVarianceUnb, mean)
 import qualified Data.List as L
 
-data ExperimentFigures = TCExpFigs (TCExpMeta, [(Barcode, BCExpFigures)])
-                       | ScanExpFigs (SCExpMeta, [(Barcode, [ScanExpFigure])])
-
--- The figures produced from each BarcodeResult in an experiment. 
-data BCExpFigures = BCEXFS
-    { nodeBCTCFigs :: Maybe [Diagram B]
-    , phenotypeBCTCFigs :: Maybe [Diagram B]
-    , nodeBCAvgBarFig :: Maybe [(Diagram B,
-                            [[[(NodeName, U.Vector RealNodeState)]]])]
-    , phenotypeBCAvgBarFigs :: Maybe [(Diagram B,
-                          [[(NodeName, [[(PhenotypeName, U.Vector Double)]])]])]
-    }
+-- data ExperimentFigures = TCExpFigs (TCExpMeta, [(Barcode, BCExpFigures)])
+--                        | ScanExpFigs (SCExpMeta, [(Barcode, [ScanExpFigure])])
+-- 
+-- -- The figures produced from each BarcodeResult in an experiment. 
+-- data BCExpFigures = BCEXFS
+--     { nodeBCTCFigs :: Maybe [Diagram B]
+--     , phenotypeBCTCFigs :: Maybe [Diagram B]
+--     , nodeBCAvgBarFig :: Maybe [(Diagram B,
+--                             [[[(NodeName, U.Vector RealNodeState)]]])]
+--     , phenotypeBCAvgBarFigs :: Maybe [(Diagram B,
+--                           [[(NodeName, [[(PhenotypeName, U.Vector Double)]])]])]
+--     }
 
 
 nodeTCDia :: ColorMap

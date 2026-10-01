@@ -47,6 +47,7 @@ library
       Figures.AttHeatMap
       Figures.BarCharts
       Figures.InputSpaceFigure
+      Figures.PaperValidation
       Figures.Scan
       Figures.TimeCourse
       Graphics.Rendering.Chart.Plot.BarErrBars
@@ -57,9 +58,11 @@ library
       SBML
       Text.LaTeX.DynMod.Extra
       Types.DMInvestigation
+      Types.DMInvestigation.PaperValidation
       Types.DMInvestigation.Scan
       Types.DMInvestigation.TimeCourse
       Types.DMModel
+      Types.Error
       Types.Figures
       Types.GML
       Types.Simulation

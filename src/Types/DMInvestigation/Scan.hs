@@ -26,8 +26,9 @@ import Utilities
 import Types.DMModel
 import Types.Simulation
 import Types.Figures
-import Types.VEXInvestigation
+import Types.Error
 import Types.DMInvestigation.TimeCourse
+import Types.VEXInvestigation
 import Data.Validation
 import qualified Data.Text as T
 import TextShow
@@ -487,9 +488,7 @@ mkStopPhenotypes mM stopPhs
         where inverterF (swName, phNms) phM = foldr invFF phM phNms
                 where invFF pN mP = M.insert pN swName mP
     mMSwsWithPhNames :: [(SwitchName, [PhenotypeName])]
-    mMSwsWithPhNames = (fmap . fmap . concatMap) phNameF mMPhSwitches
-    phNameF :: Phenotype -> [PhenotypeName]
-    phNameF ph = (phenotypeName ph):((fmap phErrorName . phenotypeErrors) ph)
+    mMSwsWithPhNames = (fmap . fmap . concatMap) allPhNames mMPhSwitches
     mMPhSwitches :: [(SwitchName, [Phenotype])]
     mMPhSwitches = ((filter (not . null . snd)) . ((fmap . fmap) snd)) mM
 

@@ -8,6 +8,7 @@ module Parse.VEX
 import Utilities
 import Types.DMModel
 import Types.DMInvestigation
+import Types.VEXInvestigation
 import Constants (vexRWS)
 import qualified Data.Text as T
 import Text.Megaparsec
@@ -17,8 +18,8 @@ import Control.Applicative.Permutations -- from parser-combinators
 import Data.Scientific
 import Data.Void
 import qualified Data.List as L
-import qualified Data.ListNonEmpty as NL
-import Data.Maybe (isJust)
+import qualified Data.List.NonEmpty as NL
+import Data.Maybe (isJust, mapMaybe)
 
 type Parser = Parsec Void T.Text
 
@@ -292,7 +293,7 @@ generalTCParse = between (symbol "GeneralExperiment{")
                     <*> toPermutationWithDefault False doWriteResultsParse
                 )
         
-    )
+    ) >>= timeWindowCheck
 
 tcCommonMetaParse :: Permutation Parser VEXTCCommonMeta
 tcCommonMetaParse = 
@@ -408,17 +409,17 @@ manualPRNGParse :: Parser (Maybe Int)
 manualPRNGParse = Just <$> (lexeme $ rword "ManualPRNGSeed" >>
     (try (colon >> signedInteger)))
 
-paperValidationParse :: Parser PaperValidation
+paperValidationParse :: Parser VEXPaperValidation
 paperValidationParse = between (symbol "Validation{") (symbol "Validation}")
-    (runPermutation $ PaperValidation
-        <$> (NL.fromList <$> (some obsPairParse))
-        <*> (lexeme . try) $ rword "PMID" >> cInt
-        <*> notesParse "CellTypes"
+    (runPermutation $ VEXPValue
+        <$> (toPermutation (NL.fromList <$> (some obsPairParse)))
+        <*> (toPermutation ((lexeme . try) (rword "PMID" >> cInt)))
+        <*> (toPermutation (notesParse "CellTypes"))
     )
 
-obsPairParse :: Parser ObservationPair
+obsPairParse :: Parser VEXObservationPair
 obsPairParse = between (symbol "ObservationPair{") (symbol "ObservationPair}")
-    (runPermutation $ VEXObservationPair
+    (runPermutation $ VEXObsPair
         <$> toPermutation (notesParse "ClusterName")
         <*> toPermutation timeWindowsParse
         <*> toPermutationWithDefault [] (lexeme (rword "NodeResponses" >>
@@ -434,86 +435,107 @@ notesParse :: T.Text -> Parser T.Text
 notesParse noteName = (lexeme . try) (rword noteName >> hcolon >>
     (T.pack <$> manyTill (anySingle <?> "notesParse") eol))
 
+-- Note that the convention is that time windows are 1-indexed at parse. 
 timeWindowsParse :: Parser (Int, Int)
 timeWindowsParse = (lexeme . try) $
     (,) <$> (rword "TimeWindows" >> colon >> integer)
         <*> (comma >> integer)
 
-nodeResponseParse :: Parser NodeResponse
+-- Here we check that the selected time windows are possible, BUT ALSO, shift
+-- them to 0-indexing. 
+timeWindowCheck :: VEXTimeCourse -> Parser VEXTimeCourse
+timeWindowCheck genEx@(GeneralTC _ _ iptPulses (Just vPVal) _) = genEx <$
+    ((traverse (timeWindowCheck' (length iptPulses))) vexObsPs)
+    where
+        VEXPValue vexObsPs _ _ = vPVal
+timeWindowCheck otherTC = pure otherTC
+
+timeWindowCheck' :: Int -> VEXObservationPair -> Parser VEXObservationPair
+timeWindowCheck' maxPulseI (VEXObsPair a (i, j) b c d e)
+    | i < 1 || i > maxPulseI = fail $ show $ vexErrorPrep
+        (ObservationTimeWindowOutsidePulseRange (1, maxPulseI) i)
+    | j < 1 || j > maxPulseI = fail $ show $ vexErrorPrep
+        (ObservationTimeWindowOutsidePulseRange (1,maxPulseI) j)
+    | otherwise = pure (VEXObsPair a (i - 1, j - 1) b c d e)
+
+nodeResponseParse :: Parser VEXNodeResponse
 nodeResponseParse = do
     nName <- variable
-    colon
+    _ <- colon
     nResponse <- responseParse
-    colon
-    figureRef <- variable
-    responseComment <- parens labelParse
-    return $ NodeResponse nName nResponse figureRef responseComment Nothing
+    _ <- colon
+    figureRef <- digitVariable
+    responseComment <- option "" (parens labelParse)
+    return $ VNResp nName nResponse figureRef responseComment
+
+digitVariable :: Parser T.Text
+digitVariable = (lexeme . try) (p >>= check)
+  where
+    p = T.pack <$> ((:) <$> alphaNumChar <*> (many (alphaNumChar <|> char '_')))
+    check x = if x `elem` vexRWS
+                then fail $ "Keyword " ++ show x ++ " cannot be a variable. "
+                else return x
 
 labelParse :: Parser T.Text
-labelParse = (lexeme . try) (T.pack <$> (many
-    ((alphaNumChar <|> (oneOf ("&;:-_.?+/ " :: [Char]))) <?> "labelParse")))
+labelParse = (lexeme . try) (T.pack <$> (some
+    ((alphaNumChar <|> (oneOf ("-_.? " :: [Char]))) <?> "labelParse")))
 
 
-responseParse :: Parser Response
-responseParse = (lexem . try) $
-        Up        <$ rword "UP"
-    <|> UpSmall   <$ rword "UP_small"
-    <|> UpNs      <$ rword "UP_NS"
-    <|> Down      <$ rword "DOWN"
-    <|> DownSmall <$ rword "DOWN_small"
-    <|> DownNs    <$ rword "DOWN_NS"
-    <|> NoChange  <$ rword "NO_CHANGE"
+responseParse :: Parser VEXResponse
+responseParse = (lexeme . try) $
+        VUp        <$ rword "UP"
+    <|> VUpSmall   <$ rword "UP_small"
+    <|> VUpNs      <$ rword "UP_NS"
+    <|> VDown      <$ rword "DOWN"
+    <|> VDownSmall <$ rword "DOWN_small"
+    <|> VDownNs    <$ rword "DOWN_NS"
+    <|> VNoChange  <$ rword "NO_CHANGE"
 
-phenotypeResponseParse :: PhenotypeResponse
+phenotypeResponseParse :: Parser VEXPhenotypeResponse
 phenotypeResponseParse = do
     swName <- variable
-    colon
+    _ <- colon
     phName <- variable
-    responseComment <- parens labelParse
-    return $ PhenotypeResponse swName
-                               phName
-                               nResponse
-                               figureRef
-                               responseComment
-                               Nothing
+    _ <- colon
+    phResponse <- responseParse
+    _ <- colon
+    figureRef <- digitVariable
+    responseComment <- option "" (parens labelParse)
+    return $ VPhResp swName phName phResponse figureRef responseComment
 
 matchCommentsParse :: Parser [(T.Text, T.Text)]
 matchCommentsParse = between (symbol "MatchComments{") (symbol "MatchComments}")
-    (rword "LimitedInputs" >> colon >> (some matchCommentParse))
-    where
-        matchCommentParse = (,) <$> (variable) <*> (hcolon >> (T.pack <$>
-            manyTill (anySingle <?> "matchCommentParse") eol)))
+    (some ((,) <$> variable <*> (hcolon >> (T.pack <$> (
+                        manyTill (anySingle <?> "matchCommentParse") eol
+    )))))
 
 -- If we have parsed any Match Comments, do they all map to node or phenotype
--- responses? Plus various other consistancy checks
-obsPRespComMatch :: VEXObservationPair -> Parser ObservationPair
-obsPRespComMatch (VEXObservationPair obsN tWins nRs phRs genNote matchComs)
+-- responses? Plus various other consistency checks. 
+obsPRespComMatch :: VEXObservationPair -> Parser VEXObservationPair
+obsPRespComMatch vObsP@(VEXObsPair _ tWins nRs phRs _ matchComs)
     | null nRs && null phRs = fail $ show $
-                                MissingNodeResponsesAndPhenotypeResponses
+                        vexErrorPrep MissingNodeResponsesAndPhenotypeResponses
     | (not . null) matchNRepeats = fail $ show $
-                                DuplicateNodeResponseNames matchNRepeats
+                        vexErrorPrep (DuplicateNodeResponseNames matchNRepeats)
     | (not . null) matchPhRepeats = fail $ show $
-                                DuplicatePhResponseNames matchPhRepeats 
+                        vexErrorPrep (DuplicatePhResponseNames matchPhRepeats) 
     | (not . null) matchCRepeats = fail $ show $
-                                DuplicateMatchCommentReferences matchCRepeats
+                    vexErrorPrep (DuplicateMatchCommentReferences matchCRepeats)
     | (not . null) unmatcheds = fail $ show $
-                                UnmatchedNamesInMatchComments unmatcheds
+                        vexErrorPrep (UnmatchedNamesInMatchComments unmatcheds)
     | fst tWins == snd tWins = fail $ show $
-                                ObservationTimeWindowsIdentical tWins
-    | otherwise = pure $ ObservationPair obsN tWins (addNMC <$> nRs) 
-        (addNMC <$> nRs) genNote
+                        vexErrorPrep (ObservationTimeWindowsIdentical tWins)
+    | otherwise = pure vObsP
     where
-        addPhMC phResp = phResp
-                        {phMatchComment = matchMap M.!? (phRespName phResp)}
-        addNMC nResp = nResp {nMatchComment = matchMap M.!? (nRespName nResp)}
-        matchMap = M.fromList matchComs
         matchCRepeats = (repeated . fmap fst) matchComs
-        unmatcheds = filter (L.notElem responseNames) responseNames
-        responseNames = (nRespName <$> nRs) <> (phRespName <$> phRs)
+        unmatcheds = filter (flip L.notElem responseNames) responseNames
+        responseNames = (nRespNames <> phRespNames)
         matchPhRepeats = repeated phRespNames
-        phRespNames = phRespName <$> phRs
+        phRespNames = vPhRespNF <$> phRs
         matchNRepeats = repeated nRespNames
-        nRespNames = nRespName <$> nRs
+        nRespNames = vNRespNF <$> nRs
+        vNRespNF (VNResp nName _ _ _) = nName
+        vPhRespNF (VPhResp _ phName _ _ _) = phName
     
 
 -- Parse a Pulse1. t_0 and t_end are optional, so they get the default values
@@ -765,10 +787,10 @@ maxTParse = (lexeme . try) $ rword "Max_T" >> cInt
 relevantTParse :: Parser Int
 relevantTParse = (lexeme . try) $ rword "Relevant_T" >> cInt
 
-validationOutputParse :: Parser ValidationOutput
+validationOutputParse :: Parser VEXValidationOutput
 validationOutputParse = between (symbol "ValidationOutput{")
                                 (symbol "ValidationOutput}")
-    (runPermutation $ ValidationOutput <$>
+    (runPermutation $ VEXValidationOutput
         <$> toPermutation (realCoordParse "EnvironmentalDefault")
         <*> toPermutationWithDefault True (boolVariableParse "AllFigures")
         <*> toPermutationWithDefault True (boolVariableParse "FailureFigures")
@@ -776,19 +798,22 @@ validationOutputParse = between (symbol "ValidationOutput{")
 
 validationOutputCheck :: VEXLayerExpSpec -> Parser VEXLayerExpSpec
 validationOutputCheck vexLExSpec
-    | isValOutput && arePValidations = pure vexLExSpec
-    | (not isValOutput) && (not arePValidations) = pure vexLExSpec
     | isValOutput && (not arePValidations) = fail $ show $
-            ValidationOutputWithNoPaperValidations
+            vexErrorPrep ValidationOutputWithNoPaperValidations
     | (not isValOutput) && arePValidations = fail $ show $
-            PaperValidationsWithNoValidationOutput
+            vexErrorPrep PaperValidationsWithNoValidationOutput
+    | isValOutput && arePValidations = pure vexLExSpec
+    | otherwise = pure vexLExSpec
     where
         isValOutput = (isJust . vexValidationOP) vexLExSpec
-        arePValidations = (not . null . mapMaybe getPVals) vexGenTCExps 
-        getPVals (GeneralTC _ _ _ pVs _) = pVs
-        vexGenTCExps = (filter getGen . ilter getTC . vexExperiments) vexLExSpec
-        getTC (VXTC _) = True
-        getTC _ = False
+        arePValidations :: Bool
+        arePValidations = (or . fmap isPVal) vexGenTCExps 
+        isPVal (GeneralTC _ _ _ (Just _) _) = True
+        isPVal _ = False
+        vexGenTCExps = (filter getGen . mapMaybe getTC) vExps
+        vExps = vexExperiments vexLExSpec
+        getTC (VXTC vxTC) = Just vxTC
+        getTC _ = Nothing
         getGen (GeneralTC _ _ _ _ _) = True
         getGen _ = False
         

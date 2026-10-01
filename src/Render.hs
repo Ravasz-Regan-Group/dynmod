@@ -27,9 +27,9 @@ import qualified Data.Vector.Unboxed as U
 import qualified Data.Vector as B
 import TextShow
 import qualified Data.List as L
+import qualified Data.List.NonEmpty as NL
 import Data.Function (on)
 import Data.Maybe (fromJust, isNothing)
-import qualified Data.List.NonEmpty as NL
 
 renderGML :: GML -> T.Text
 renderGML = flip gmlListRender 0
@@ -626,7 +626,7 @@ renderTCVEXExperiment tcExp = case tcExp of
     GeneralTC inEnv 
               expStep
               vexPlss
-              mPVal
+              mVPVal
              (VEXTCCMeta exReps fkds mPRMNGSeed mExNm doWriteRs) ->
         vexWrap "GeneralExperiment" bLines $ Just $
             TL.fromStrict (fromJust mExNm)
@@ -639,7 +639,7 @@ renderTCVEXExperiment tcExp = case tcExp of
                 , renderExperimentStep expStep
                 , renderInitialEnvironment inEnv
                 , renderFigKinds fkds
-                , maybe "" renderPaperValidation mPVal
+                , maybe "" renderVEXPaperValidation mVPVal
                 ] <> fmap renderVEXInputPulse vexPlss
     Pulse1 (t_0, t_end) inEnv dur (pName, pState)
         (VEXTCCMeta exReps fkds mPRMNGSeed mManualName doWriteRs) ->
@@ -766,7 +766,52 @@ renderFigKinds fgKinds
 renderTList :: [T.Text] -> TL.Text
 renderTList = TL.fromStrict . T.intercalate ", "
 
-renderPaperValidation :: PaperValidation
+renderVEXPaperValidation :: VEXPaperValidation -> TL.Text
+renderVEXPaperValidation (VEXPValue vObsPs pMID vPVCTypes) =
+    vexWrap "Validation" bLines Nothing
+    where
+        bLines = (renderVEXObservationPair <$> (NL.toList vObsPs)) <> [
+              renderVexVar "PMID" showtl Nothing pMID
+            , renderVexVar "CellTypes" TL.fromStrict Nothing vPVCTypes
+            ]
+
+renderVEXObservationPair :: VEXObservationPair -> TL.Text
+renderVEXObservationPair vObsPair = vexWrap "ObservationPair" bLines Nothing
+    where
+        bLines = [obsNText, twText, nodeResponsesT, phResponsesT, 
+            TL.fromStrict gNotes, renderMatchComments mComms]
+        phResponsesT = renderVexVar "PhenotypeResponses" renderVEXPhResponses
+            (Just []) vPhResps
+        nodeResponsesT = renderVexVar "NodeResponses" renderVEXNodeResponses
+            (Just []) vNResps
+        twText = renderVexVar "TimeWindows" twTextF Nothing tws
+        twTextF (i, j) = showtl i <> ", " <> showtl j
+        obsNText = renderVexVar "ClusterName" TL.fromStrict Nothing vObsPN
+        VEXObsPair vObsPN tws vNResps vPhResps gNotes mComms = vObsPair
+
+renderVEXNodeResponses :: [VEXNodeResponse] -> TL.Text
+renderVEXNodeResponses vNResps = TL.intercalate ", " $
+    renderVEXNodeResponse <$> vNResps
+    where
+        renderVEXNodeResponse (VNResp nName vResp figRef figComment) =
+            TL.fromStrict nName <> showtl vResp <> ":" <> TL.fromStrict figRef
+            <> "(" <> TL.fromStrict figComment <> ")"
+
+renderVEXPhResponses :: [VEXPhenotypeResponse] -> TL.Text
+renderVEXPhResponses vPhResps = TL.intercalate ", " $
+    renderVEXPhResponse <$> vPhResps
+    where
+        renderVEXPhResponse (VPhResp swName phName vResp figRef figComment) =
+            TL.fromStrict swName <> ":" <> TL.fromStrict phName  <> ":"
+            <> showtl vResp <> ":" <> TL.fromStrict figRef
+            <> "(" <> TL.fromStrict figComment <> ")"
+
+renderMatchComments :: [(T.Text, T.Text)] -> TL.Text
+renderMatchComments [] = ""
+renderMatchComments rPairs =
+    vexWrap "MatchComments" (pairTLF <$> rPairs) Nothing
+    where
+        pairTLF (rN, rMComm) = TL.fromStrict rN <> ":" <> TL.fromStrict rMComm
 
 renderVEXInputPulse :: VEXInputPulse -> TL.Text
 renderVEXInputPulse (VEXInPt vexRIC vexNodeAlts vexDur) =
@@ -775,11 +820,6 @@ renderVEXInputPulse (VEXInPt vexRIC vexNodeAlts vexDur) =
         ipFixText = renderVexVar "InputFix" renderPairsTL Nothing vexRIC
         durText = renderUserDuration "Duration" vexDur
         nAltsWrapL = renderNodeAlterations vexNodeAlts
-
-renderPairsTL :: (TextShow a, TextShow b) => [(a, b)] -> TL.Text
-renderPairsTL = TL.intercalate ", " . fmap pairTLF
-    where pairTLF (x, y) = showtl x <> ":" <> showtl y
-
 
 renderNodeAlterations :: [NodeAlteration] -> TL.Text
 renderNodeAlterations [] = ""
@@ -828,6 +868,10 @@ renderScanVEXExperiment (VEXScan
             , renderNodeAlterations nAlts
             , renderDoWriteResults doWriteRs
             ]
+
+renderPairsTL :: (TextShow a, TextShow b) => [(a, b)] -> TL.Text
+renderPairsTL = TL.intercalate ", " . fmap pairTLF
+    where pairTLF (x, y) = showtl x <> ":" <> showtl y
 
 renderScanKind :: ScanKind -> TL.Text
 renderScanKind (EnvSc envScan) = renderEnvScan envScan
@@ -1065,7 +1109,7 @@ renderScanResult (bc, scPrep) =  body <> "\n\n\n\n\n" <> barcodeInfo
                         scanStatsss
           nNames = inptName1 : inptName2 : (mergeLockP <$> lockNodes)
           (stopDsss, phDistsss, nodeStatssss) =
-                                        (unzip3 . fmap unzip3) scanStatsss          
+                                        (unzip3 . fmap unzip3) scanStatsss
       SPRThreeEnv scanStatsss inptName1 spread1
                               inptName2 spread2
                               inptName3 spread3

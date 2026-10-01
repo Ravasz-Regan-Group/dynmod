@@ -11,7 +11,7 @@ import Types.DMModel
 import Types.DMInvestigation
 import Types.Simulation
 import Types.Figures
-import Graphics.Rendering.Chart.Plot.BarErrBars
+-- import Graphics.Rendering.Chart.Plot.BarErrBars
 import Diagrams.Prelude
 import Diagrams.Backend.Cairo
 import Graphics.Rendering.Chart hiding (scale)
@@ -81,7 +81,7 @@ mkNodePlot (pIndex, nValueWStdDevs) nClr = [plotBars nBPlot]
 -- --                   $ plot_bebs_title .~ "First Error Bars"
 --                   $ def
 --         errVals = (uncurry symBEBPoint) <$> nValueWStdDevs
-        mkStyle c = (solidFillStyle c, Just (solidLine 0.5 $ opaque black))        
+        mkStyle c = (solidFillStyle c, Just (solidLine 0.5 $ opaque black))
         nValues = fst <$> nValueWStdDevs
 
 phBChartDia :: PhColorMap
@@ -114,6 +114,7 @@ phBChartDia phCMap mL switchMap exMeta bChSwitchNs pSps statMs = fig
         fontSizeSetting = 48 :: Int
         expGuide = bChartExpGuide mL exMeta pSps
 
+-- Prep Phenotype data for export with Phenotype barchart figures. 
 phBCDataPrep :: [(SwitchName, [PhenotypeName])]
              -> [M.HashMap PhenotypeName (U.Vector Double)]
              -> [(SwitchName, [[(PhenotypeName, U.Vector Double)]])]
@@ -202,7 +203,7 @@ bChartExpGuide mL exMeta pSps = pulseDia
         tickDia = vrule (maximum (height <$> pulseDias)) # lw ultraThin # alignT
         pulseDias = bCHpulseSpacingDia 12 <$> inputStrippedPIs
         inputStrippedPIs = case expKnd of
-            GenExp -> inputStrip mLInputNames lniBMap (Just initialRIC) pSps
+            GenExp _ -> inputStrip mLInputNames lniBMap (Just initialRIC) pSps
                 where initialRIC = tcExpInitCoord exMeta
             _ -> inputStrip mLInputNames lniBMap Nothing pSps
         LayerSpecs lniBMap _ _ _ = layerPrep mL

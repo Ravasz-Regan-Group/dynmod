@@ -48,7 +48,7 @@ import Control.Monad.Reader (runReader)
 import Control.Monad.State.Strict (evalState)
 import qualified Data.List as L
 import qualified Data.Bifunctor as BF
-import Data.Maybe (fromJust, fromMaybe, catMaybes)
+import Data.Maybe (fromJust, fromMaybe, catMaybes, isJust)
 import Data.Traversable (mapAccumM)
 
 experimentDMMS :: Path Abs File
@@ -851,7 +851,7 @@ mkExpPath vexFPath dmExpMeta figsOrRess = do
             P1 -> parseRelDir "Pulse1"
             KDOE -> parseRelDir "KD_OE"
             KDOEAtTr -> parseRelDir "KD_OE_At_Transition"
-            GenExp -> parseRelDir "General_Time_Series"
+            GenExp _ -> parseRelDir "General_Time_Series"
         SCEM scXMeta -> case scMetaScanKind scXMeta of
             (MetaEnvSc _ _) -> parseRelDir "EnvScan"
             (MetaKDOESc _ _) -> parseRelDir "KDOE_Scan"
@@ -895,8 +895,18 @@ tcRunDiaIO fPath cMap mM mL expMeta xMark (attID, (bc, repRs)) = do
         avgTmlnPSs = (uncurry zip) <$> avgRepRs
         expDetails = tcExpDetails expMeta
         expName = tcExpName expMeta
+        LayerSpecs lniBMap _ _ _ = layerPrep mL
         bcPatterns =(mconcat . fmap barFNPattern) bc <> "_attID_" <> showt attID
         xMarkTxt = showtl xMark <> "\n"
+        (statRepRVecs, statRepRs) = (unzip . fmap nodeBarChartStats) repRs
+        pulseSpcs = (fmap . fmap) snd avgTmlnPSs
+        nonEmptySwPhs = snd <<$>> (nonEmptyPhenotypes mM)
+        nonEmptySwPhNs = (fmap . fmap . concatMap) allPhNames nonEmptySwPhs
+        allPhNs = concatMap snd nonEmptySwPhNs
+        (phStatRepRVecs, phStatRepRs) =
+                            (unzip . fmap (phBarChartStats allPhNs)) repRs
+        renderF (f, d) = renderCairo (toFilePath f) (mkWidth 1600) d
+        zipZip = (zipWith . zipWith) (,)
     figDir <- mkExpPath fPath (TCEM expMeta) ""
     when (nodeTimeCourse figKs) $ do
         let nodeTCFigs = nodeTCDia cMap mM mL bc params avgTmlnPSs
@@ -906,11 +916,9 @@ tcRunDiaIO fPath cMap mM mL expMeta xMark (attID, (bc, repRs)) = do
         let phenotypeTCFigs =
                         phenotypeTCDia cMap mM mL bc expMeta stripHt avgTmlnPSs
         dirPHTC <- parseRelDir "PHTC"
-        writeExpBCFig (figDir </> dirPHTC) expDetails (bc, phenotypeTCFigs) attID
+        writeExpBCFig (figDir </> dirPHTC)expDetails (bc, phenotypeTCFigs) attID
     when ((not . null) (nodeAvgBars figKs)) $ do
         let bCHNodeNs = nodeAvgBars figKs
-            (statRepRVecs, statRepRs) = (unzip . fmap nodeBarChartStats) repRs
-            LayerSpecs lniBMap _ _ _ = layerPrep mL
             nmdVF = (fmap . BF.first) (lniBMap BM.!>) . zip [0..] . B.toList
             namedPulseVecs = (fmap . fmap . fmap) nmdVF statRepRVecs
             formattedData = ((xMarkTxt <>) . renderNBCData) <$> namedPulseVecs
@@ -934,27 +942,19 @@ tcRunDiaIO fPath cMap mM mL expMeta xMark (attID, (bc, repRs)) = do
         ensureDir (figDir </> dirNBCH)
         let absFileNamesWExt = ((figDir </> dirNBCH) </>) <$> relFileNamesWExt
             fStrDiaPairs = zip absFileNamesWExt mergedNBChartFigs
-            renderF (f, d) = renderCairo (toFilePath f) (mkWidth 1600) d
         mapM_ renderF fStrDiaPairs
     when ((not . null) (phenotypeAvgBars figKs)) $ do
         let phCHNodeNs = phenotypeAvgBars figKs
-            nonEmptySwPhs = snd <<$>> (nonEmptyPhenotypes mM)
-            nonEmptySwPhNs = (fmap . fmap . concatMap) allPhNames nonEmptySwPhs
-            allPhNs = concatMap snd nonEmptySwPhNs
-            switchMap = HM.fromList nonEmptySwPhNs
-            pulseSpcs = (fmap . fmap) snd avgTmlnPSs
-            zipZip = (zipWith . zipWith) (,)
-            (phStatRepRVecs, phStatRepRs) =
-                                (unzip . fmap (phBarChartStats allPhNs)) repRs
             chartVecsss = L.transpose $ phBCDataPrep nonEmptySwPhNs
                 <<$>> phStatRepRVecs
             formattedData = ((xMarkTxt <>) . renderPhBCData) <$> chartVecsss
--- Integrate the [[PulseSpacing]] with the Phenotype prevalence averages.
-            pulseStatRepRs = zipZip pulseSpcs phStatRepRs
+            switchMap = HM.fromList nonEmptySwPhNs
             phBCF = phBChartDia phCMap mL switchMap expMeta phCHNodeNs
-            phBChartFgs :: [Diagram B]
-            phBChartFgs = ((vsep 5.0) . fmap (uncurry phBCF)) <$> pulseStatRepRs
-            numFigs = length phBChartFgs
+-- Integrate the [[PulseSpacing]] with the Phenotype prevalence averages.
+            pulsePhStatRepRs = zipZip pulseSpcs phStatRepRs
+            phBChartFigss :: [[Diagram B]]
+            phBChartFigss = (uncurry phBCF) <<$>> pulsePhStatRepRs
+            numFigs = length phBChartFigss
             fileTag = T.unpack $ "bc" <> bcPatterns <> "_" <> expName <> "_"
             dataFileNStrs = ((fileTag <>) . show) <$> [1..numFigs]
         dirPHBCH <- parseRelDir "PhBCh" 
@@ -968,11 +968,36 @@ tcRunDiaIO fPath cMap mM mL expMeta xMark (attID, (bc, repRs)) = do
             rFStrings = (((rFString <> "_") <>) . show) <$> [1..numFigs]
         relFileNames <- mapM parseRelFile rFStrings
         relFileNamesWExt <- mapM (addExtension ".pdf") relFileNames
-        ensureDir (figDir </> dirPHBCH)
         let absFileNamesWExt = ((figDir </> dirPHBCH) </>) <$> relFileNamesWExt
-            fStrDiaPairs = zip absFileNamesWExt phBChartFgs
-            renderF (f, d) = renderCairo (toFilePath f) (mkWidth 1600) d
+            fStrDiaPairs = zip absFileNamesWExt (vsep 5.0 <$> phBChartFigss)
         mapM_ renderF fStrDiaPairs
+    when ((isJust . doMimicFigure . tcExpKind) expMeta) $ do
+        let pVal = (fromJust . doMimicFigure . tcExpKind) expMeta
+            nodePlusPhData = zipZip statRepRs phStatRepRs
+            expMimicDF = expMimicDia expMeta lniBMap pVal
+            mimicFigss :: [[Diagram B]]
+            mimicFigss = expMimicDF <<$>> nodePlusPhData
+            mimicFig = (vsep 5.0 . fmap (hsep 5.0)) mimicFigss
+--             fileTag = T.unpack $ "bc" <> bcPatterns <> "_" <> expName <> "_"
+--             dataFileNStrs = ((fileTag <>) . show) <$> [1..numFigs]
+        dirPVal <- parseRelDir "PaperValidation"
+        ensureDir (figDir </> dirPVal)
+--       dataFileNames <- mapM parseRelFile dataFileNStrs
+--       relDataFileNamesWExt <- mapM (addExtension ".csv") dataFileNames
+--       let absDataFileNamesWExt =
+--                       ((figDir </> dirPVal) </>) <$> relDataFileNamesWExt
+--       mapM_ (uncurry RW.writeFileL) (zip absDataFileNamesWExt formattedData)
+        let rFString = "bc" ++ (T.unpack $ bcPatterns <> "_" <> expDetails)
+        relFileName <- parseRelFile rFString
+        relFileNameWExt <- addExtension ".pdf" relFileName
+        let absFileNameWExt = figDir </> dirPVal </> relFileNameWExt
+        renderCairo (toFilePath absFileNameWExt) (mkWidth 1600) mimicFig
+        
+
+
+doMimicFigure :: TCExpKind -> Maybe PaperValidation
+doMimicFigure (GenExp (Just pVal)) = Just pVal
+doMimicFigure _ = Nothing
 
 scRunDiaIO :: Path Abs File
            -> ColorMap

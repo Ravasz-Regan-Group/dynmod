@@ -6,7 +6,9 @@ import Utilities
 import Types.DMModel
 import Types.Simulation
 import Types.Figures
+import Types.Error
 import Types.VEXInvestigation
+import Types.DMInvestigation.PaperValidation
 import Data.Validation
 import qualified Data.Text as T
 import qualified Data.Text.Lazy as TL
@@ -16,7 +18,6 @@ import qualified Data.Vector.Unboxed as U
 import qualified Data.Vector as B
 import qualified Data.HashMap.Strict as M
 import qualified Data.Bimap as BM
-import qualified Data.Bifunctor as BF
 import qualified Data.List as L
 import qualified Control.Parallel.Strategies as P
 import System.Random
@@ -53,14 +54,16 @@ data TCExpMeta = TCEMeta {
 data TCExpKind = P1
                | KDOE
                | KDOEAtTr
-               | GenExp
+               | GenExp (Maybe PaperValidation)
                deriving (Eq, Show)
 
 instance TextShow TCExpKind where
     showb P1 = showbLitString "P1"
     showb KDOE = showbLitString "KDOE"
     showb KDOEAtTr = showbLitString "KDOEAtTr"
-    showb GenExp = showbLitString "GenExp"
+    showb (GenExp Nothing) = showbLitString "GenExp"
+    showb (GenExp (Just vPVal)) = showbLitString "GenExp" <> showbSpace <>
+        showb vPVal
 
 data InputPulse = InputPulse { realInputCoord :: RealInputCoord
                              , intNodeAlterations :: [IntNodeAlteration]
@@ -161,21 +164,22 @@ mkTimeCourse mM mL (GeneralTC
     inEnv
     expStep
     vexPlss
-    mPVal
+    mVPVal
     (VEXTCCMeta exReps fkds mPRMNGSeed mExpNm doWriteRs)) =
     TCExp <$> expMeta
-          <*> mkAttFilter mM mL inEnv
+          <*> attFilt
           <*> pure (mkStepper expStep mL)
           <*> (const <$> listedPulses)
           <*> pure (mkStdGen <$> mPRMNGSeed)
         where
+            attFilt = mkAttFilter mM mL inEnv
             expMeta = mkTCExpMeta mM
                                   mL
                                   (fromJust mExpNm)
                                   (fromJust mExpNm)
                                   initialCs
                                   exReps
-                                  GenExp
+                                  (VGenExp mVPVal)
                                   fkds
                                   mPRMNGSeed
                                   doWriteRs
@@ -202,7 +206,7 @@ mkTimeCourse mM mL (Pulse1
                                expDetails
                                initialCs
                                exReps
-                               P1
+                               VP1
                                fkds
                                mPRMNGSeed
                                doWriteRs
@@ -243,7 +247,7 @@ mkTimeCourse mM mL (KnockDOverE
                            expDetails
                            initialCs
                            exReps
-                           KDOE
+                           VKDOE
                            fkds
                            mPRMNGSeed
                            doWriteRs
@@ -284,7 +288,7 @@ mkTimeCourse mM mL (KDOEAtTransition
                                expDetails
                                initialCs
                                exReps
-                               KDOEAtTr
+                               VKDOEAtTr
                                fkds
                                mPRMNGSeed
                                doWriteRs
@@ -371,49 +375,6 @@ inputExtract :: [[DMNode]] -> NodeName -> [DMNode]
 inputExtract iPts axesN = mconcat $ filter (f axesN) iPts
     where
         f nName inPt = nName `elem` ((nodeName . nodeMeta) <$> inPt)
-
-
--- Consume a stack of environmental inputs, a LayerNameIndexBimap, and a list of
--- user pinning choices, and produce a Vector to set those inputs in a LayerVec,
--- optionally after a real-valued input is stochastically set. 
-mkPinnedVec :: (Num a, U.Unbox a)
-            => [[DMNode]]
-            -> LayerNameIndexBimap
-            -> [(NodeName, a)]
-            -> U.Vector (NodeIndex, a)
-mkPinnedVec inPts lniBMap pinnedIs = pinnedVec
-    where
-        pinnedVec = U.fromList $ (BF.first (lniBMap BM.!)) <$> choiceAssocs
-        choiceAssocs = concat $ pickStates pinnedIs <$> fixedINs
-        fixedINs = L.filter (picker pinnedIs) inPts
-        picker pIs nodeStack = any (`elem` (fst <$> pIs)) $
-            (nodeName . nodeMeta) <$> nodeStack
-
--- Consume a List of user pinning choices, a [DMNode] which constitutes a
--- single pinned environmental input, and produce the NodeName-NodeState pairs
--- which represent that pinning in the in the input nodes. 
-pickStates :: (Num a, U.Unbox a)
-           => [(NodeName, a)]
-           -> [DMNode]
-           -> [(NodeName, a)]
-pickStates inputChoices nodeStack = pickState keyChoice nodeStack
-    where
-        -- Find the pinning choice relevant to this input
-        keyChoice = fromJust $ L.find (findChoice stackNames) inputChoices
-        findChoice nNames (nName, _) = nName `elem` nNames
-        stackNames = (nodeName . nodeMeta) <$> nodeStack
-
--- Remember that single-node inputs might be integer-valued, and so must be
--- dealt with separately. 
-pickState :: (Num a, U.Unbox a) => (NodeName, a) -> [DMNode] -> [(NodeName, a)]
-pickState iChoice@(inputName, _) ns = case L.length ns of
-    1 -> [iChoice]
-    _ -> (zip zeroNodes $ repeat 0) <> [iChoice] <> (zip oneNodes $ repeat 1)
-        where
-            zeroNodes = take choiceIndex stackNames
-            oneNodes = drop (choiceIndex + 1) stackNames
-            choiceIndex = (fromJust . L.findIndex (== inputName)) stackNames
-            stackNames = (nodeName . nodeMeta) <$> ns
 
 
 mkIBBCFilter :: ModelMapping -> BarcodeFilter
@@ -559,19 +520,18 @@ mkInputPulse mL (VEXInPt vexRICs vexNAlts vexDuration) =
                <*> pure vexDuration
 
 mkTCExpMeta :: ModelMapping -> ModelLayer -> T.Text -> T.Text
-            -> [(NodeName, RealNodeState)] -> ExperimentReps -> TCExpKind
+            -> [(NodeName, RealNodeState)] -> ExperimentReps -> VEXTCExpKind
             -> FigKinds -> ManualSeed -> DoWriteResults
             -> Validation [VEXInvestigationInvalid] TCExpMeta
-mkTCExpMeta mM mL expName expDetails initialCs exReps exKnd figKinds mMSeed
-    doWriteRs = 
-    TCEMeta <$> pure expName
-            <*> pure expDetails
-            <*> mkRealInputCoordinate mL initialCs
-            <*> pure exReps
-            <*> pure exKnd
-            <*> mkFigKinds mM mL figKinds
-            <*> pure mMSeed
-            <*> pure doWriteRs
+mkTCExpMeta mM mL expName expDetails initialCs exReps vExKnd figKinds mMSeed
+    doWriteRs = TCEMeta <$> pure expName
+                        <*> pure expDetails
+                        <*> mkRealInputCoordinate mL initialCs
+                        <*> pure exReps
+                        <*> mkTCExpKind mM mL vExKnd
+                        <*> mkFigKinds mM mL figKinds
+                        <*> pure mMSeed
+                        <*> pure doWriteRs
 
 -- Construct a RealInputCoord that pins inputs. This follows the convention that
 -- each level of a multi-node input is indicated by a one of the nodenames
@@ -602,39 +562,14 @@ mkRealInputCoordinate mL vexRealPIs
         mlNodeNames = (fmap (nodeName . nodeMeta) . layerNodes) mL
         pinnedRepeats = (repeated . fmap fst) vexRealPIs
 
--- Is a real-valued input pinned within its valid range?
-isInBand :: [[(NodeName, Int)]] -> (NodeName, RealNodeState) -> Bool
-isInBand inOpts (pinName, pinRealState) = case nodeOptsStates of
-    [] -> False
--- If there is only one NodeName match, that means it is a binary node which is
--- part of a mulit-node input, and also not the bottom of such an input stack.
--- Otherwise it would show up at least twice. Thus, the bottom of the range is
--- taken by the node below it in the stack and the correct range is exclusive on
--- that end. 
-    [i] -> pinRealState > (fromIntegral i - 1.0) &&
-           pinRealState <= (fromIntegral i)
-    is -> pinRealState >= ((fromIntegral . minimum) is) &&
-          pinRealState <= ((fromIntegral . maximum) is) 
-    where
-        nodeOptsStates = snd <$> nodeOpts
-        nodeOpts = filter ((==) pinName . fst) $ mconcat inOpts
+mkTCExpKind :: ModelMapping -> ModelLayer -> VEXTCExpKind
+            -> Validation [VEXInvestigationInvalid] TCExpKind
+mkTCExpKind mM mL (VGenExp mVPVal) =
+    GenExp <$> (traverse (mkPaperValidation mM mL) mVPVal)
+mkTCExpKind _ _ VP1 = Success P1
+mkTCExpKind _ _ VKDOE = Success KDOE
+mkTCExpKind _ _ VKDOEAtTr = Success KDOEAtTr
 
--- Pretty print the possible real-valued pinnings for environmental inputs. 
-realTextInputOptions :: [[DMNode]] -> T.Text
-realTextInputOptions inPtNDs = T.intercalate "\n" $ realTxtInputOpt <$> inPtNDs
-    where
-        realTxtInputOpt :: [DMNode] -> T.Text
-        realTxtInputOpt [] = T.empty
-        realTxtInputOpt [n] = nName <> theRange
-            where
-                theRange = ":x, x ∈ [0, " <> showt nRange <> "]"
-                (nName, nRange) = nodeRange n
-        realTxtInputOpt ns = T.intercalate "\n" $ firstRange:
-            (otherOpts <$> rNS)
-            where
-                otherOpts nN = nN <> ":x, x ∈ (0,1]"
-                firstRange = head rNS <> ":x, x ∈ [0,1]"
-                rNS = L.reverse $ (nodeName . nodeMeta) <$> ns
 
 -- Make sure that AvgBChartNodes are real NodeNames, and that AvgBChartSwitches
 -- are real Switches which are phenotyped. 
@@ -652,7 +587,6 @@ mkFigKinds mM mL (FigKinds ntcB phtcB nNs sNs) =
         layerNNames = (fmap (nodeName . nodeMeta) . layerNodes) mL
         switchNames = fst <$> nonEmptyPhs
         nonEmptyPhs = nonEmptyPhenotypes mM
-
 
 mkIntNodeAlterations :: ModelLayer -> [NodeAlteration]
                      -> Validation [VEXInvestigationInvalid] [IntNodeAlteration]
@@ -712,18 +646,6 @@ nodeAltTo2IntNodeAlt mL (GradientNudge nName nDirection nProb) =
 nodeAltName :: NodeAlteration -> NodeName
 nodeAltName (NodeLock nName _ _) = nName
 nodeAltName (GradientNudge nName _ _) = nName
-
-
--- Calculate the possible integer pinnings for environmental inputs. 
-inputOptions :: [[DMNode]] -> [[(NodeName, Int)]]
-inputOptions inPtNDs = inputOpt <$> inPtNDs
-    where
-        inputOpt :: [DMNode] -> [(NodeName, Int)]
-        inputOpt [] = []
-        inputOpt [n] = zip (repeat nName) [0..nRange]
-            where (nName, nRange) = nodeRange n
-        inputOpt ns = (head rNS, 0):(zip rNS $ L.repeat 1)
-            where rNS = L.reverse $ (nodeName . nodeMeta) <$> ns
 
 -- Pretty print the possible integer pinnings for environmental inputs. 
 textInputOptions :: [[DMNode]] -> T.Text

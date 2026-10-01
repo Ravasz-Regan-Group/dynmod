@@ -9,7 +9,12 @@ import TextShow
 import TextShow.Data.Char (showbLitString)
 import Types.Figures
 import qualified Data.Text as T
+import qualified Data.Bimap as BM
+import qualified Data.Vector.Unboxed as U
+import qualified Data.Bifunctor as BF
 import qualified Data.List.NonEmpty as NL
+import qualified Data.List as L
+import Data.Maybe (fromJust)
 
 -- Parsed types from VEX files, before validation with a parsed DMMS file.
 
@@ -20,7 +25,7 @@ data VEXLayerExpSpec = VEXLayerExpSpec {
     , sampling :: Sampling
     , vexISpaceSpec :: Maybe ISFSpec -- Should dynmod create a 5D figure?
     , vexExperiments :: [VEXExperiment]
-    , vexValidationOP :: Maybe ValidationOutput
+    , vexValidationOP :: Maybe VEXValidationOutput
     } deriving (Eq, Show)
 
 -- How should dynmod handle finding or loading the attractors of the DMModel?
@@ -47,7 +52,7 @@ data VEXTimeCourse =
     GeneralTC InitialEnvironment
               ExperimentStep
              [VEXInputPulse]
-             (Maybe PaperValidation)
+             (Maybe VEXPaperValidation)
               VEXTCCommonMeta
 -- A parsed Pulse1{}.
     | Pulse1 (Duration, Duration) -- t_0 and t_end
@@ -90,95 +95,71 @@ data VEXInputPulse = VEXInPt
     , vexInputDuration :: Duration
     } deriving (Eq, Show)
 
--- A PaperValidation is a validation of our model against a paper, referenced
--- by PubMed ID and using at least one figure as our basis of comparison. A VEX
--- file may have a PaperValidation attached to any of its General TimeCourse
--- experiments,but if any PaperValidations exist, there must also be a
--- ValidationOutput in its local VEXLayerExpSpec, to coordinate what figures get
--- produced from the PaperValidation checks. 
-
-data ValidationOutput :: ValidationOutput {
+data VEXValidationOutput = VEXValidationOutput {
 -- The inputs, and their states, which are set as the default across all of the
 -- PaperValidations in the VEX file, so we know to display any chages to this
 -- default environment in output figures. As a reminder: some inputs are
 -- composed of mutiple boolean DMNodes as opposed to a single integer valued
 -- DMNodes for bullshit legacy reasons. 
-      envDefault :: [[(NodeName, NodeState)]]
-    , doAllFigures :: Bool
-    , doFailureFigures :: Bool
+      vexEnvDefault :: [(NodeName, RealNodeState)]
+    , vexDoAllFigures :: Bool
+    , vexDoFailureFigures :: Bool
     } deriving (Eq, Show)
 
-data PaperValidation = PaperValidation {
-      obsPairs :: NL.NonEmpty ObservationPair -- Must not be empty
-    , pValPMID :: PMID
-    , pValCellTypes :: T.Text -- The cell types involved in this paper
-    } deriving (Eq, Show)
+data VEXPaperValidation = VEXPValue (NL.NonEmpty VEXObservationPair)
+                                    Int
+                                    T.Text
+                          deriving (Eq, Show)
 
--- data PaperValidationInvalid =
---       ValidationOutputWithNoPaperValidations
---     | PaperValidationsWithNoValidationOutput
---     deriving (Eq, Show)
-
-type PMID = Int -- PubMed ID
-
--- An ObservationPair is an encoding of a figure from a paper, that we will
--- check when we run the GeneralTC it is attached to. 
--- The [NodeResponse] and [PhenotypeResponse] may not both be empty. 
-data ObservationPair = ObservationPair {
-      obsPairName :: T.Text
-    , timeWindows :: (Int, Int)
-    , nodeResponses :: [NodeResponse]
-    , phenotypeResponses :: [PhenotypeResponse]
-    , obsPairNotes :: T.Text
-    } deriving (Eq, Show)
-
--- data ObervationPairInvalid =
---       MissingNodeResponsesAndPhenotypeResponses
---     | DuplicateNodeResponseNames [NodeName]
---     | DuplicatePhResponseNames [PhenotypeName]
---     | DuplicatedMatchCommentReferences [T.Text]
---     | UnmatchedNamesInMatchComments [T.Text]
---     | ObservationTimeWindowsIdentical (Int, Int)
---     deriving (Eq, Show)
+data VEXTCExpKind = VP1
+                  | VKDOE
+                  | VKDOEAtTr
+                  | VGenExp (Maybe VEXPaperValidation)
+                  deriving (Eq, Show)
 
 -- We don't know which NodeResponses or PhenotypeResponse will have 
 -- MatchComments in the VEX file, so the initial parse puts them in the
 -- VEXObservationPair
-data VEXObservationPair = VEXObservationPair 
+data VEXObservationPair = VEXObsPair 
     T.Text -- vexObsPairName
     (Int, Int) -- timeWindows
-    [NodeResponse] -- nodeResponses
-    [PhenotypeResponse] -- phenotypeResponses
+    [VEXNodeResponse] -- nodeResponses
+    [VEXPhenotypeResponse] -- phenotypeResponses
     T.Text -- GeneralNotes
     [(T.Text, T.Text)] -- [DMNode or Phenotype name and their MatchComment]
     deriving (Eq, Show)
 
-data NodeResponse = NodeResponse {
-      nRespName :: NodeName
-    , nRespResponse :: Response
-    , nRespFigureRef :: T.Text
-    , nRespFigComment :: T.Text
-    , nMatchComment :: Maybe T.Text
-    } deriving (Eq, Show)
+data VEXPhenotypeResponse = VPhResp SwitchName
+                                    PhenotypeName
+                                    VEXResponse
+                                    T.Text
+                                    T.Text
+                    deriving (Eq, Show)
 
-data PhenotypeResponse = PhenotypeResponse {
-      phRespSwitch :: SwitchName
-    , phRespName :: PhenotypeName
-    , phRespResponse :: Response
-    , phRespFigureRef :: T.Text
-    , phRespFigComment :: T.Text
-    , phMatchComment :: Maybe T.Text
-    } deriving (Eq, Show)
+data VEXNodeResponse = VNResp NodeName
+                              VEXResponse
+                              T.Text
+                              T.Text
+                    deriving (Eq, Show)
+                              
+data VEXResponse = VUp
+                 | VUpSmall
+                 | VUpNs
+                 | VDown
+                 | VDownSmall
+                 | VDownNs
+                 | VNoChange
+                 deriving (Eq, Show)
 
--- The expected response of the observed DMNode or Phenotype to the experiment. 
-data Response = Up
-              | UpSmall
-              | UpNs
-              | Down
-              | DownSmall
-              | DownNs
-              | NoChange
-              deriving (Eq, Show)
+instance TextShow VEXResponse where
+    showb VUp = "UP"
+    showb VUpSmall = "UP_small"
+    showb VUpNs = "UP_NS"
+    showb VDown = "DOWN"
+    showb VDownSmall = "DOWN_small"
+    showb VDownNs = "DOWN_NS"
+    showb VNoChange = "NO_CHANGE"
+
 
 -- Scans
 data VEXScan = VEXScan
@@ -292,240 +273,7 @@ vexExpStepper (VXTC (GeneralTC _ expStep _ _ _)) = expStep
 vexExpStepper (VXTC _) = SynchronousExpStepper
 vexExpStepper (TXSC (VEXScan _ _ _ _ _ _ _ _ expStep _ _)) = expStep
 
-
 type ScanSteps = Int -- The number of steps from min to max in a Scan. 
-
--- Errors that might occur when combining parsed VEXLayerExpSpecs with a parsed
--- DMModel in order to make DMExperiments. 
-data VEXInvestigationInvalid =
-      DuplicatedLayerNames [NodeName]
-    | VEXLayerNameNotInDMModel T.Text
-    | MatchedModelIsCoarsest T.Text
-    | AxesOrderHasRepeats [NodeName]
-    | UnknownNodesInAxesOrder [NodeName]
-    | NonInputOrPinnedNodesInAxesOrder [NodeName]
-    | MultipleAxesNodesFromSingleInput [[NodeName]]
-    | ISDPinnedInputsHaveRepeats [NodeName]
-    | UnknownNodesInISDPinnedInputs [NodeName]
-    | NonInputNodesInISDPinnedInput [NodeName]
-    | InValidISDPinnedInputs [(NodeName, NodeState)] T.Text
-    | ExcessUnpinnedISDInputs T.Text
---     | BCFSwitchRepeats [NodeName]
-    | BCFPhenotypeRepeats [NodeName]
-    | UnknownSwitchesInBCFilter [NodeName]
-    | UnknownPhenotypesInBCFilter [(NodeName, PhenotypeName)]
-    | MismatchedBCFPhenotypes [(PhenotypeName, NodeName, T.Text)]
-    | Pulse1FlipDoesNotChangeStartingModelState (NodeName, RealNodeState) 
-    | SMSPinnedInputsHaveRepeats [NodeName]
-    | UnknownNodesInSMSPinnedInputs [NodeName]
-    | NonInputNodesInSMSPinnedInput [NodeName]
-    | InValidSMSPinnedInputs [(NodeName, NodeState)] T.Text
-    | UnpinnedSMSInputs T.Text
-    | NodeAltPinnedInputsHaveRepeats [NodeName]
-    | UnknownNodesInNodeAltPinnedInputs [NodeName]
-    | NonInputNodesInNodeAltPinnedInput [NodeName]
-    | InValidRealPinnedInputs [(NodeName, RealNodeState)] T.Text
-    | NodeAltsRepeat [NodeName]
-    | UnknownNodesInNodeAlts [NodeName]
-    | InputsInNodeAlts [NodeName]
-    | InvalidNodeAltLocks [(NodeName, NodeState)] T.Text
-    | AbsentSwitchProfiles
-    | LimitedInputNodesRepeat [NodeName]
-    | UnknownNodesInLimitedInputs [NodeName]
-    | LimitedInputsNotInputs [NodeName]
-    | LimitedInputsNotTopLevel [NodeName]
-    | InvalidInputLimits [(NodeName, [Int], [Int])]
-    | KDOEATFlipDoesNotChangeStartingModelState (NodeName, RealNodeState)
-    | UnknownNodesInNodeBarChart [NodeName]
-    | UnknownOrNonPhenotypedSwitchesInPHBarChart [NodeName]
-    | NonInputNodeInInputScan NodeName
-    | UnknownNodeInInputScan NodeName
-    | DuplicateEnvScanNodeInScan NodeName
-    | InputScanNodeNotTopLevel NodeName
-    | InValidInputScanStart NodeName Double (Int, Int)
-    | InValidInputScanEnd NodeName Double (Int, Int)
-    | InvalidInputScanValues NodeName [Double] (Int, Int)
-    | KDOEScanLocksRepeat [NodeName]
-    | UnknownNodesInKDOEScanLocks [NodeName]
-    | InputsInKDOEScanLocks [NodeName]
-    | InvalidKDOEScanLocks [(NodeName, NodeState)] T.Text
-    | KDOESharedNodesInSteppedAndAlts [NodeName]
-    | KDOESharedNodesIn3DVSAndAlts [NodeName]
-    | ScanSwitchRepeats [NodeName]
-    | UnknownSwitchesInScan [NodeName]
-    | NonPhenotypedSwitchesInScan [NodeName]
-    | ScanNodeRepeats [NodeName]
-    | UnknownScanNodes [NodeName]
---     | StopSwitchRepeats [NodeName]
-    | StopPhenotypeRepeats [NodeName]
-    | UnknownSwitchesInStopPhenotype [NodeName]
-    | UnknownPhenotypesInStopPhenotype [(NodeName, PhenotypeName)]
-    | MismatchedStopPhenotypes [(PhenotypeName, NodeName, T.Text)]
-    | LoopStopPhenotypes [NodeName]
-    | EmptyScanSwitchesAndScanNodes
-    | ValidationOutputWithNoPaperValidations
-    | PaperValidationsWithNoValidationOutput
-    | MissingNodeResponsesAndPhenotypeResponses
-    | DuplicateNodeResponseNames [NodeName]
-    | DuplicatePhResponseNames [PhenotypeName]
-    | DuplicatedMatchCommentReferences [T.Text]
-    | UnmatchedNamesInMatchComments [T.Text]
-    | ObservationTimeWindowsIdentical (Int, Int)
-    deriving (Eq, Show, Ord)
-
-vexErrorPrep :: VEXInvestigationInvalid -> T.Text
-vexErrorPrep (DuplicatedLayerNames nNames) = "DuplicatedLayerNames: " <>
-    T.intercalate ", " nNames
-vexErrorPrep (VEXLayerNameNotInDMModel vLN) =
-    "VEXLayerNameNotInDMModel: " <> vLN
-vexErrorPrep (MatchedModelIsCoarsest mN) = "MatchedModelIsCoarsest: " <> mN
-vexErrorPrep (AxesOrderHasRepeats nNms) = "AxesOrderHasRepeats: " <>
-    T.intercalate ", " nNms
-vexErrorPrep (UnknownNodesInAxesOrder nNms) = "UnknownNodesInAxesOrder: " <>
-    T.intercalate ", " nNms
-vexErrorPrep (NonInputOrPinnedNodesInAxesOrder nNms) =
-    "NonInputOrPinnedNodesInAxesOrder: " <> T.intercalate ", " nNms
-vexErrorPrep (MultipleAxesNodesFromSingleInput nNmss) =
-    "MultipleAxesNodesFromSingleInput: " <>
-        (T.intercalate "\n" . fmap (T.intercalate ", ")) nNmss
-vexErrorPrep (ISDPinnedInputsHaveRepeats nNms) =
-    "ISDPinnedInputsHaveRepeats: " <> T.intercalate ", " nNms
-vexErrorPrep (UnknownNodesInISDPinnedInputs nNms) =
-    "UnknownNodesInISDPinnedInputs: " <> T.intercalate ", " nNms
-vexErrorPrep (NonInputNodesInISDPinnedInput nNms) =
-    "NonInputNodesInISDPinnedInput: " <> T.intercalate ", " nNms
-vexErrorPrep (InValidISDPinnedInputs badPairs properPairText) =
-    "InValidISDPinnedInputs: " <>
-        T.intercalate ", " (showt <$> badPairs) <> properPairText
-vexErrorPrep (ExcessUnpinnedISDInputs pChs) =
-    "ExcessUnpinnedISDInputs: " <> pChs
--- vexErrorPrep (BCFSwitchRepeats nNms) = "BCFSwitchRepeats: " <>
---     T.intercalate ", " nNms
-vexErrorPrep (BCFPhenotypeRepeats nNms) = "BCFPhenotypeRepeats: " <>
-    T.intercalate ", " nNms
-vexErrorPrep (UnknownSwitchesInBCFilter nNms) =
-    "UnknownSwitchesInBCFilter: " <> T.intercalate ", " nNms
-vexErrorPrep (UnknownPhenotypesInBCFilter badPairs) =
-    "UnknownPhenotypesInBCFilter: " <> T.intercalate ", " (showt <$> badPairs)
-vexErrorPrep (MismatchedBCFPhenotypes mismatches) =
-    "MismatchedBCFPhenotypes: " <> T.intercalate ", " (showt <$> mismatches)
-vexErrorPrep (Pulse1FlipDoesNotChangeStartingModelState badPair) =
-    "Pulse1FlipDoesNotChangeStartingModelState: " <> showt badPair
-vexErrorPrep (SMSPinnedInputsHaveRepeats nNms) =
-    "SMSPinnedInputsHaveRepeats: " <> T.intercalate ", " nNms
-vexErrorPrep (UnknownNodesInSMSPinnedInputs nNms) =
-    "UnknownNodesInSMSPinnedInputs: " <> T.intercalate ", " nNms
-vexErrorPrep (NonInputNodesInSMSPinnedInput nNms) =
-    "NonInputNodesInSMSPinnedInput: " <> T.intercalate ", " nNms
-vexErrorPrep (InValidSMSPinnedInputs badPairs properPairText) =
-    "InValidSMSPinnedInputs: " <>
-        T.intercalate ", " (showt <$> badPairs) <> properPairText
-vexErrorPrep (UnpinnedSMSInputs pChs) = "UnpinnedSMSInputs: " <> pChs
-vexErrorPrep (NodeAltPinnedInputsHaveRepeats nNms) =
-    "NodeAltPinnedInputsHaveRepeats: " <> T.intercalate ", " nNms
-vexErrorPrep (UnknownNodesInNodeAltPinnedInputs nNms) =
-    "UnknownNodesInNodeAltPinnedInputs: " <> T.intercalate ", " nNms
-vexErrorPrep (NonInputNodesInNodeAltPinnedInput nNms) =
-    "NonInputNodesInNodeAltPinnedInput: " <> T.intercalate ", " nNms
-vexErrorPrep (InValidRealPinnedInputs badPairs properPairText) =
-    "InValidRealPinnedInputs: " <>
-        T.intercalate ", " (showt <$> badPairs) <> properPairText
-vexErrorPrep (NodeAltsRepeat nNms) = "NodeAltsRepeat" <> T.intercalate ", " nNms
-vexErrorPrep (UnknownNodesInNodeAlts nNms) = "UnknownNodesInNodeAlts: " <>
-    T.intercalate ", " nNms
-vexErrorPrep (InputsInNodeAlts nNms) = "InputsInNodeAlts: " <>
-    T.intercalate ", " nNms
-vexErrorPrep (InvalidNodeAltLocks badPairs properPairText) =
-    "InvalidNodeAltLocks: " <>
-        T.intercalate ", " (showt <$> badPairs) <> properPairText
-vexErrorPrep AbsentSwitchProfiles =
-    "AbsentSwitchProfiles: " <>
-        "There are no SwitchProfiles in the DMMS file, so we cannot make an \
-            \environmental input figure. "
-vexErrorPrep (LimitedInputNodesRepeat limRepeats) = "LimitedInputNodesRepeat: "
-    <> "There are repeats in the LimitedTo nodes: " <>
-    T.intercalate ", " limRepeats
-vexErrorPrep (UnknownNodesInLimitedInputs nonPresLim) =
-    "UnknownNodesInLimitedInputs: " <> T.intercalate ", " nonPresLim
-vexErrorPrep (LimitedInputsNotInputs nonInput) = "LimitedInputsNotInputs: " <>
-    T.intercalate ", " nonInput
-vexErrorPrep (LimitedInputsNotTopLevel nonTopLevel) =
-    "LimitedInputsNotTopLevel; The following are part, but not the top level \
-    \of, their respective inputs:\n" <> T.intercalate ", " nonTopLevel
-vexErrorPrep (InvalidInputLimits oobLimitations) = "InvalidInputLimits; The \
-    \following are out-of-bounds for their inputs, together with the ranges \
-    \of those inputs: " <> oobText
-    where
-        oobText = T.intercalate "\n" oobTexts
-        oobTexts = oobPrep <$> oobLimitations
-        oobPrep :: (NodeName, [Int], [Int]) -> T.Text
-        oobPrep (x, y, z) = x <> ", " <> psh y <> ", " <> psh z
-            where
-                psh = T.pack . show
-vexErrorPrep (KDOEATFlipDoesNotChangeStartingModelState (pN, pSt)) =
-    "KDOEATFlipDoesNotChangeStartingModelState: " <> showt (pN, pSt)
-vexErrorPrep (UnknownNodesInNodeBarChart nNms) =
-    "UnknownNodesInNodeBarChart: " <> T.intercalate ", " nNms
-vexErrorPrep (UnknownOrNonPhenotypedSwitchesInPHBarChart nNms) =
-    "UnknownOrNonPhenotypedSwitchesInPHBarChart: " <> T.intercalate ", " nNms
-vexErrorPrep (NonInputNodeInInputScan nName) =
-    "NonInputNodeInInputScan: " <> nName
-vexErrorPrep (UnknownNodeInInputScan nName) =
-    "UnknownNodeInInputScan: " <> nName
-vexErrorPrep (DuplicateEnvScanNodeInScan nName) =
-    "DuplicateEnvScanNodeInScan: " <> nName
-vexErrorPrep (InputScanNodeNotTopLevel nName) =
-    "InputScanNodeNotTopLevel: " <> nName
-vexErrorPrep (InValidInputScanStart nName startSt rnge) =
-    "InValidInputScanStart: " <> nName <> ": " <> showt startSt <>
-        "; actual range: " <> showt rnge
-vexErrorPrep (InValidInputScanEnd nName startSt rnge) =
-    "InValidInputScanEnd: " <> nName <> ": " <> showt startSt <>
-        "; actual range: " <> showt rnge
-vexErrorPrep (InvalidInputScanValues nName oobSteps rnge) =
-    "InvalidInputScanValues: " <> nName <> ": " <> showt oobSteps <>
-        "; actual range: " <> showt rnge
-vexErrorPrep (KDOEScanLocksRepeat nNms) =
-    "KDOEScanLocksRepeat" <> T.intercalate ", " nNms
-vexErrorPrep (UnknownNodesInKDOEScanLocks nNms) =
-    "UnknownNodesInKDOEScanLocks: " <> T.intercalate ", " nNms
-vexErrorPrep (InputsInKDOEScanLocks nNms) = "InputsInKDOEScanLocks: " <>
-    T.intercalate ", " nNms
-vexErrorPrep (InvalidKDOEScanLocks badPairs properPairText) =
-    "InvalidKDOEScanLocks: " <>
-        T.intercalate ", " (showt <$> badPairs) <> properPairText
-vexErrorPrep (KDOESharedNodesInSteppedAndAlts sharedNodeAlts) =
-    "KDOESharedNodesInSteppedAndAlts: " <>
-        T.intercalate ", " sharedNodeAlts
-vexErrorPrep (KDOESharedNodesIn3DVSAndAlts sharedNodeAlts) =
-    "KDOESharedNodesIn3DVSAndAlts: " <>
-        T.intercalate ", " sharedNodeAlts
-vexErrorPrep (ScanSwitchRepeats nNms) = "ScanSwitchRepeats: " <>
-    T.intercalate ", " nNms
-vexErrorPrep (UnknownSwitchesInScan nNms) =
-    "UnknownSwitchesInScan: " <> T.intercalate ", " nNms
-vexErrorPrep (NonPhenotypedSwitchesInScan nNms) =
-    "NonPhenotypedSwitchesInScan: " <> T.intercalate ", " nNms
-vexErrorPrep (ScanNodeRepeats nNms) =
-    "ScanNodeRepeats: " <> T.intercalate ", " nNms
-vexErrorPrep (UnknownScanNodes nNms) =
-    "UnknownScanNodes: " <> T.intercalate ", " nNms
--- vexErrorPrep (StopSwitchRepeats nNms) = "StopSwitchRepeats: " <>
---     T.intercalate ", " nNms
-vexErrorPrep (StopPhenotypeRepeats nNms) = "StopPhenotypeRepeats: " <>
-    T.intercalate ", " nNms
-vexErrorPrep (UnknownSwitchesInStopPhenotype nNms) =
-    "UnknownSwitchesInStopPhenotype: " <> T.intercalate ", " nNms
-vexErrorPrep (UnknownPhenotypesInStopPhenotype badPairs) =
-    "UnknownPhenotypesInStopPhenotype: " <>
-        T.intercalate ", " (showt <$> badPairs)
-vexErrorPrep (MismatchedStopPhenotypes mismatches) =
-    "MismatchedStopPhenotypes: " <> T.intercalate ", " (showt <$> mismatches)
-vexErrorPrep (LoopStopPhenotypes loopPhNames) = "LoopStopPhenotypes: " <> 
-    "Only point phenotypes may be stop conditions: " <>
-    T.intercalate ", " (showt <$> loopPhNames)
-vexErrorPrep EmptyScanSwitchesAndScanNodes = "EmptyScanSwitchesAndScanNodes: "
-    <> "At least one ScanSwitch or ScanNode is needed"
 
 -- Base types needed in all of Types.DMInvestigation
 
@@ -570,4 +318,94 @@ type AvgBChartSwitches = [NodeName]
 -- Default FigKinds
 defFigKinds :: FigKinds
 defFigKinds = FigKinds True False [] []
+
+-- Necessary functions
+
+-- Consume a stack of environmental inputs, a LayerNameIndexBimap, and a list of
+-- user pinning choices, and produce a Vector to set those inputs in a LayerVec,
+-- optionally after a real-valued input is stochastically set. 
+mkPinnedVec :: (Num a, U.Unbox a)
+            => [[DMNode]]
+            -> LayerNameIndexBimap
+            -> [(NodeName, a)]
+            -> U.Vector (NodeIndex, a)
+mkPinnedVec inPts lniBMap pinnedIs = pinnedVec
+    where
+        pinnedVec = U.fromList $ (BF.first (lniBMap BM.!)) <$> choiceAssocs
+        choiceAssocs = concat $ pickStates pinnedIs <$> fixedINs
+        fixedINs = L.filter (picker pinnedIs) inPts
+        picker pIs nodeStack = any (`elem` (fst <$> pIs)) $
+            (nodeName . nodeMeta) <$> nodeStack
+
+-- Consume a List of user pinning choices, a [DMNode] which constitutes a
+-- single pinned environmental input, and produce the NodeName-NodeState pairs
+-- which represent that pinning in the in the input nodes. 
+pickStates :: (Num a, U.Unbox a)
+           => [(NodeName, a)]
+           -> [DMNode]
+           -> [(NodeName, a)]
+pickStates inputChoices nodeStack = pickState keyChoice nodeStack
+    where
+        -- Find the pinning choice relevant to this input
+        keyChoice = fromJust $ L.find (findChoice stackNames) inputChoices
+        findChoice nNames (nName, _) = nName `elem` nNames
+        stackNames = (nodeName . nodeMeta) <$> nodeStack
+
+-- Remember that single-node inputs might be integer-valued, and so must be
+-- dealt with separately. 
+pickState :: (Num a, U.Unbox a) => (NodeName, a) -> [DMNode] -> [(NodeName, a)]
+pickState iChoice@(inputName, _) ns = case L.length ns of
+    1 -> [iChoice]
+    _ -> (zip zeroNodes $ repeat 0) <> [iChoice] <> (zip oneNodes $ repeat 1)
+        where
+            zeroNodes = take choiceIndex stackNames
+            oneNodes = drop (choiceIndex + 1) stackNames
+            choiceIndex = (fromJust . L.findIndex (== inputName)) stackNames
+            stackNames = (nodeName . nodeMeta) <$> ns
+
+-- Pretty print the possible real-valued pinnings for environmental inputs. 
+realTextInputOptions :: [[DMNode]] -> T.Text
+realTextInputOptions inPtNDs = T.intercalate "\n" $ realTxtInputOpt <$> inPtNDs
+    where
+        realTxtInputOpt :: [DMNode] -> T.Text
+        realTxtInputOpt [] = T.empty
+        realTxtInputOpt [n] = nName <> theRange
+            where
+                theRange = ":x, x ∈ [0, " <> showt nRange <> "]"
+                (nName, nRange) = nodeRange n
+        realTxtInputOpt ns = T.intercalate "\n" $ firstRange:
+            (otherOpts <$> rNS)
+            where
+                otherOpts nN = nN <> ":x, x ∈ (0,1]"
+                firstRange = head rNS <> ":x, x ∈ [0,1]"
+                rNS = L.reverse $ (nodeName . nodeMeta) <$> ns
+
+-- Is a real-valued input pinned within its valid range?
+isInBand :: [[(NodeName, Int)]] -> (NodeName, RealNodeState) -> Bool
+isInBand inOpts (pinName, pinRealState) = case nodeOptsStates of
+    [] -> False
+-- If there is only one NodeName match, that means it is a binary node which is
+-- part of a mulit-node input, and also not the bottom of such an input stack.
+-- Otherwise it would show up at least twice. Thus, the bottom of the range is
+-- taken by the node below it in the stack and the correct range is exclusive on
+-- that end. 
+    [i] -> pinRealState > (fromIntegral i - 1.0) &&
+           pinRealState <= (fromIntegral i)
+    is -> pinRealState >= ((fromIntegral . minimum) is) &&
+          pinRealState <= ((fromIntegral . maximum) is) 
+    where
+        nodeOptsStates = snd <$> nodeOpts
+        nodeOpts = filter ((==) pinName . fst) $ mconcat inOpts
+
+-- Calculate the possible integer pinnings for environmental inputs. 
+inputOptions :: [[DMNode]] -> [[(NodeName, Int)]]
+inputOptions inPtNDs = inputOpt <$> inPtNDs
+    where
+        inputOpt :: [DMNode] -> [(NodeName, Int)]
+        inputOpt [] = []
+        inputOpt [n] = zip (repeat nName) [0..nRange]
+            where (nName, nRange) = nodeRange n
+        inputOpt ns = (head rNS, 0):(zip rNS $ L.repeat 1)
+            where rNS = L.reverse $ (nodeName . nodeMeta) <$> ns
+
 

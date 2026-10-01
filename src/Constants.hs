@@ -14,13 +14,15 @@ module Constants ( svgColors
     , alteredNodeCM
     , cividisCM
     , rocketCM
+    , seabornDeep
+    , seabornDark
     ) where
 
 import Types.DMModel
 import Types.Figures
 import qualified Data.Text as T
 import qualified Data.Colour as C
-import Data.Colour.SRGB (sRGB, sRGB24)
+import Data.Colour.SRGB (sRGB, sRGB24, sRGB24read)
 import qualified Data.Colour.Names as CN
 import Data.Colour.Palette.Harmony (colorRamp)
 import qualified Data.Vector as B
@@ -1191,7 +1193,18 @@ rocketCM = B.fromList
   , sRGB 0.97912374 0.90313207 0.83979337, sRGB 0.979891   0.90894778 0.84827858
   , sRGB 0.98067764 0.91476465 0.85676611, sRGB 0.98137749 0.92061729 0.86536915
   ]
-  
+
+-- Better default palletes, shamelessly stolen from the Seaborn python package.
+seabornDeep :: [C.AlphaColour Double]
+seabornDeep = (C.opaque . sRGB24read) <$>
+    [ "#4C72B0", "#DD8452", "#55A868", "#C44E52", "#8172B2", "#937860"
+    , "#DA8BC3", "#8C8C8C", "#CCB974", "#64B5CD"]
+
+seabornDark :: [C.AlphaColour Double]
+seabornDark = (C.opaque . sRGB24read) <$> 
+    [ "#001C7F", "#B1400D", "#12711C", "#8C0800", "#591E71", "#592F0D"
+    , "#A23582", "#3C3C3C", "#B8850A", "#006374"]
+
 -- Reserved words for DMMS files
 rws :: [T.Text]
 rws = [ "ModelName"
@@ -1363,7 +1376,6 @@ vexKeyword = [ "DMMSFile"
              , "NodeResponses"
              , "PhenotypeResponses"
              , "GeneralNotes"
-             , "MatchComment"
              , "EnvironmentalDefault"
              , "AllFigures"
              , "FailureFigures"

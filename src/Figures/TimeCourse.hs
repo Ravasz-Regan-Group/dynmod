@@ -415,7 +415,7 @@ expGuideDia mL exMeta stripHt pSps = expTypeText ||| pulseDia
         tickDia = vrule (maximum (height <$> pulseDias)) # lw ultraThin # alignT
         pulseDias = pulseSpacingDia stripHt <$> inputStrippedPIs
         inputStrippedPIs = case expKnd of
-            GenExp -> inputStrip mLInputNames lniBMap (Just initialRIC) pSps
+            GenExp _ -> inputStrip mLInputNames lniBMap (Just initialRIC) pSps
                 where initialRIC = tcExpInitCoord exMeta
             _ -> inputStrip mLInputNames lniBMap Nothing pSps
         LayerSpecs lniBMap _ _ _ = layerPrep mL

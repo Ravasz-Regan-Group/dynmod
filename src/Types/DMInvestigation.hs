@@ -23,6 +23,9 @@ module Types.DMInvestigation
     , VEXExperiment(..)
     , VEXTimeCourse(..)
     , VEXTCCommonMeta(..)
+    , VEXPaperValidation(..)
+    , VEXNodeResponse(..)
+    , VEXPhenotypeResponse(..)
     , InitialEnvironment(..)
     , ExperimentStep(..)
     , VEXInputPulse(..)
@@ -42,11 +45,11 @@ module Types.DMInvestigation
     , VEXInvestigationInvalid(..)
 --     , LayerResult(..)
 --     , ExperimentResult(..)
-    , ValidationOutput(..)
+    , VEXValidationOutput(..)
     , PaperValidation(..)
     , PMID
     , ObservationPair(..)
-    , VEXObservationPair
+    , VEXObservationPair(..)
     , NodeResponse(..)
     , PhenotypeResponse(..)
     , Response(..)
@@ -111,8 +114,10 @@ import Utilities
 import Types.DMModel
 import Types.Simulation
 import Types.Figures
+import Types.Error
 import Types.DMInvestigation.TimeCourse
 import Types.DMInvestigation.Scan
+import Types.DMInvestigation.PaperValidation
 import Types.VEXInvestigation
 import Data.Validation
 import TextShow
@@ -134,14 +139,8 @@ data LayerExpSpec = LayerExpSpec {
     , layerExpMLayer :: ModelLayer
     , invesIBundle :: Maybe InputBundle -- Should dynmod create a 5D figure?
     , experiments :: [(DMExperiment, VEXExperiment)]
+    , validationOP :: Maybe ValidationOutput
     }
-
--- data LayerResult = LayerResult
---     { layerResultMM :: ModelMapping
---     , layerResultML :: ModelLayer
---     , layerResultERs :: [ExperimentResult]
---     , layerResultIB :: Maybe InputBundle -- Should dynmod create a 5D figure?
---     } deriving (Eq, Show)
 
 -- data ExperimentResult = TCExpRes (TCExpMeta, [(Barcode, RepResults)])
 --                       | ScanExpRes (SCExpMeta, [(Barcode, ScanResult)])
@@ -213,6 +212,8 @@ mkLayerExpSpec ((mM, mL), vLExSpec) =
                  <*> pure mL
                  <*> traverse (mkDMInvesIBundle mM mL) (vexISpaceSpec vLExSpec)
                  <*> traverse (mkDMExperiment mM mL) (vexExperiments vLExSpec)
+                 <*> traverse (mkValidationOutput mL)
+                                            (vexValidationOP vLExSpec)
 
 mkDMInvesIBundle :: ModelMapping -> ModelLayer -> ISFSpec
                  -> Validation [VEXInvestigationInvalid] InputBundle
