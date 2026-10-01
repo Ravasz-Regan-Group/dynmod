@@ -75,6 +75,7 @@ module Types.DMModel
     , defaultColor
     , modelMappingSplit
     , gateEval
+    , unsafeGateEval
     , prettyGateEval
     , layerTTs
     , gateCombinations
@@ -142,6 +143,7 @@ import qualified Data.List.Extra as L
 import Data.Maybe (fromJust, fromMaybe)
 import qualified Data.Bifunctor as BF
 import Data.Containers.ListUtils (nubInt)
+import GHC.Stack (HasCallStack)
 
 -- We need a Hashable version of Colour to put them into HashMaps, but this will
 -- really only work for a Double-esque a in Colour a. I'd rather not use a
@@ -620,16 +622,16 @@ tTableToAssigns nN gO tT = tableToLogical (gO <> [nN]) inputRows outputs
         deVec (v, o) = (U.toList v, o)        
 
 assignsToTTable :: GateOrder -> [NodeStateAssign] -> TruthTable
-assignsToTTable gO ass = Map.fromList inputOutputPairs
+assignsToTTable gO ass = Map.fromList $ inputF <$> stateCombos
     where
-        inputOutputPairs = zip inputs $ (fromJust . gateEval ass) <$> combos
-        inputs = U.fromList <$> ((snd <$>) <$> combosList)
-        combos = Map.fromList <$> combosList 
-        combosList = (zip nNames) <$> (sequenceA nStates)
+        inputF x  = (U.fromList x, resultF x)
+--         OPTIMIZATION
+        resultF = unsafeGateEval ass . Map.fromList . zip nNames
+        stateCombos = sequenceA nStates
         (nNames, nStates) = unzip orderedStateRanges
 --     Make sure that the comboList ends up ordered by the NodeGates GateOrder
         orderedStateRanges = sortWithOrderOn fst gO stateRanges
-        stateRanges = refdNodesStatesNG $ snd <$> ass
+        stateRanges = (refdNodesStatesNG . fmap snd) ass
 
 -- Convert a TruthTabe to a List of (ExprInput, NodeState). Useful when you need
 -- to compare a TruthTable to NodeGate. Ordered as you would write out the rows
@@ -694,9 +696,28 @@ gateEval assigns nInput
     | areInputsSufficient = (L.findIndex (== Just True) output)
     | otherwise = Nothing
     where
-        exprs = snd <$> assigns
-        output = (flip eval nInput) <$> exprs
-        areInputsSufficient = not $ elem Nothing output
+        output = (flip eval nInput . snd) <$> assigns
+        areInputsSufficient = notElem Nothing output
+
+-- Be careful. errors out if the lookup is bad. 
+unsafeEval :: HasCallStack =>  NodeExpr -> ExprInput -> Bool
+unsafeEval (Not expr) ns = not (unsafeEval expr ns)
+unsafeEval (Pars expr) ns = unsafeEval expr ns
+unsafeEval (Binary And expr1 expr2) ns =
+    (&&) (unsafeEval expr1 ns) (unsafeEval expr2 ns)
+unsafeEval (Binary Or expr1 expr2) ns =
+    (||) (unsafeEval expr1 ns) (unsafeEval expr2 ns)
+unsafeEval (GateConst nName nState) ns = nState == (ns Map.! nName)
+unsafeEval (GateLit b) _ = b
+
+-- ditto
+unsafeGateEval :: HasCallStack
+               => [NodeStateAssign]
+               -> ExprInput
+               -> NodeState
+unsafeGateEval assigns nInput = (head . L.findIndices (== True)) output
+    where output = (flip unsafeEval nInput . snd) <$> assigns
+
 
 -- Evaluate a gate against a given input HashMap, and return the result as tab
 -- separated Text formatted integers in proper gateOrder order. Use only on
@@ -1571,6 +1592,10 @@ areAssignsMonotonic ns
 
 -- Check that no two state assignments are ever both True under the same inputs.
 isConsistent :: [NodeStateAssign] -> Validation GateInvalid [NodeStateAssign]
+isConsistent [] = Success []
+isConsistent [off] = Success [off]
+-- If a NodeGate is binary, it is definitionally consistent. 
+isConsistent [off, on] = Success [off, on]
 isConsistent gAssigns
   | aberrantIndices == [] = Success gAssigns
   | otherwise             = Failure errs
@@ -1679,13 +1704,12 @@ refdNodesStatesNG exprs = (\(nName, s) -> (nName, [0..(max 1 s)])) <$>
     where
         nMap = foldr (Map.unionWith max) Map.empty (exprNodes <$> exprs)
 
--- Produces the nodes, and states of those nodes, that are referenced in a given
--- TruthTable. 
-refdNodesStatesTM :: GateOrder -> TruthTable -> [(NodeName, [NodeState])]
-refdNodesStatesTM nodes tT = zip nodes columnRanges
+-- Produces the nodes, and the maxiumum values of those nodes, that are
+-- referenced in a given TruthTable. 
+refdNodesStatesTM :: GateOrder -> TruthTable -> Map.HashMap NodeName NodeState
+refdNodesStatesTM nodes tT = (Map.fromList . zip nodes . fmap maximum) columns
     where
-        columnRanges = ((\n -> [0..n]) . maximum) <$> (L.transpose keyList)
-        keyList = U.toList <$> ((L.sort . Map.keys) tT)
+        columns = (L.transpose . fmap U.toList . Map.keys) tT
 
 -- Extract a HashMap of the nodes of a NodeExpr as keys and their highest
 -- referenced state as values. 

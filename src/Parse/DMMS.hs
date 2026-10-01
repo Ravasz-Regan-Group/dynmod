@@ -461,9 +461,7 @@ tableSizeCheck lMaxima n = case misses of
         True  -> Failure $ [TruthTableIncomplete misses]
         False -> Success $ tableMaxAdjust (fst <$> mss) n
     where
-        misses = compTRefsNodes lMaxima (nName, refNodeMxMp)
-        refNodeMxMp = 
-            Map.fromList $ (maximum <$>) <$> (refdNodesStatesTM order tTable)
+        misses = compTRefsNodes lMaxima (nName, refdNodesStatesTM order tTable)
         gOrigin = gateOrigin nGate
         order = gateOrder nGate
         tTable = gateTable nGate
@@ -497,11 +495,11 @@ tableMaxAdjust :: [(NodeName, NodeState)] -> DMNode -> DMNode
 tableMaxAdjust maxima n = DMNode nMeta newGate
     where
         newGate = NodeGate gName order assigns newTable origin
-        newTable = Map.fromList inputOutputPairs
-        inputOutputPairs = zip inputs $ (fromJust . gateEval assigns) <$> combos
-        inputs = U.fromList <$> ((snd <$>) <$> combosList)
-        combos = Map.fromList <$> combosList
-        combosList = (zip nNames) <$> (sequenceA nStates)
+        newTable = Map.fromList (inputF <$> stateCombos)
+        inputF x  = (U.fromList x, resultF x)
+--         OPTIMIZATION
+        resultF = unsafeGateEval assigns . Map.fromList . zip nNames
+        stateCombos = sequenceA nStates
         (nNames, nStates) = unzip orderedStateRanges
         orderedStateRanges = sortWithOrderOn fst order stateRanges
         stateRanges = (\(nName, s) -> (nName, [0..s])) <$> (Map.toList newMap)
@@ -566,16 +564,12 @@ linkEffectCheck (dmNode, linksWNNs)
                         " InLink " <> "for the " <> T.unpack nName <> " Node has\
                         \ LinkEffect " <> show incLE <> ", but its actual\
                         \ behavior is " <> show corLE
-                    misAligned = (length . filter (not . pairEq)) lInputPairs
-                    aligned = (length . filter pairEq) lInputPairs
-                    pairEq (i, j) = i == j
+                    (aligned, misAligned) =
+                        (isoBimap length . L.partition pairSame) lInputPairs
+                    linkMax = (maximum . fmap fst) lInputPairs
                     lInputPairs = (fmap . BF.first) (U.! lIndex) tTPairs
                     tTPairs = Map.toList tTable
-                    linkMax = (maximum . fmap (U.! lIndex) .  Map.keys) tTable
                     lIndex = (fromJust . L.elemIndex nNm) gOrder
-            
-            
-            
             
 
 -- Check that all of the NodeCoordinates in a given layer are of the same
@@ -1044,7 +1038,8 @@ accOutputMis (_, tOrder, tTable) (_, _, assigns) = textified
         inputRowTexts = (T.intersperse '\t' . T.concat . fmap showt)
             <$> inputLists
         outputs = zip tOutputs lOutputs
-        lOutputs = fromJust . gateEval assigns <$> tCombos
+--         OPTIMIZATION
+        lOutputs = unsafeGateEval assigns <$> tCombos
         tCombos = (Map.fromList . (zip tOrder)) <$> inputLists
         inputLists = U.toList <$> vecs
         (vecs, tOutputs) = unzip $ (L.sortOn fst . Map.toList) tTable
