@@ -52,7 +52,12 @@ module Types.DMInvestigation
     , VEXObservationPair(..)
     , NodeResponse(..)
     , PhenotypeResponse(..)
-    , Response(..)
+    , ExpectedResponse(..)
+    , SimulatedResponse(..)
+    , ExpSignificant(..)
+    , ExpDirectionOK(..)
+    , responseResults
+    , ValidationData(..)
     , FigKinds(..)
     , defFigKinds
     , DoNodeTimeCourse
@@ -207,13 +212,15 @@ layerMatch dmM vLExSpec = case findLayerWithBinding vLName dmM of
 
 mkLayerExpSpec :: ((ModelMapping, ModelLayer), VEXLayerExpSpec)
                -> Validation [VEXInvestigationInvalid] LayerExpSpec
-mkLayerExpSpec ((mM, mL), vLExSpec) =
-    LayerExpSpec <$> pure mM
-                 <*> pure mL
-                 <*> traverse (mkDMInvesIBundle mM mL) (vexISpaceSpec vLExSpec)
-                 <*> traverse (mkDMExperiment mM mL) (vexExperiments vLExSpec)
-                 <*> traverse (mkValidationOutput mL)
-                                            (vexValidationOP vLExSpec)
+mkLayerExpSpec ((mM, mL), vLExSpec) = LayerExpSpec
+        <$> pure mM
+        <*> pure mL
+        <*> traverse (mkDMInvesIBundle mM mL) (vexISpaceSpec vLExSpec)
+        <*> traverse (mkDMExperiment mM mL mVexValOutput)
+                     (vexExperiments vLExSpec)
+        <*> traverse (mkValidationOutput mL) mVexValOutput
+    where
+        mVexValOutput = vexValidationOP vLExSpec
 
 mkDMInvesIBundle :: ModelMapping -> ModelLayer -> ISFSpec
                  -> Validation [VEXInvestigationInvalid] InputBundle
@@ -294,11 +301,15 @@ mkInIBFixedVec mL pinnedIs
         mlNodeNames = (fmap (nodeName . nodeMeta) . layerNodes) mL
         pinnedRepeats = (repeated . fmap fst) pinnedIs
 
-mkDMExperiment :: ModelMapping -> ModelLayer -> VEXExperiment
-        -> Validation [VEXInvestigationInvalid] (DMExperiment, VEXExperiment)
-mkDMExperiment mM mL vexExp@(VXTC v) =
-    (flip (,) vexExp . TCDMEx) <$> (mkTimeCourse mM mL v)
-mkDMExperiment mM mL vexExp@(TXSC e) =
+mkDMExperiment :: ModelMapping
+               -> ModelLayer
+               -> Maybe VEXValidationOutput
+               -> VEXExperiment
+               -> Validation [VEXInvestigationInvalid]
+                             (DMExperiment, VEXExperiment)
+mkDMExperiment mM mL mVexValOp vexExp@(VXTC v) =
+    (flip (,) vexExp . TCDMEx) <$> (mkTimeCourse mM mL mVexValOp v)
+mkDMExperiment mM mL _ vexExp@(TXSC e) =
     (flip (,) vexExp . ScDMex) <$> (mkDMScan mM mL e)
 
 ----------------------------------------------------------------------------

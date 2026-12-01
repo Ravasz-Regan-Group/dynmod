@@ -54,7 +54,7 @@ import Statistics.Sample (meanVarianceUnb, mean)
 import qualified Data.List as L
 
 -- data ExperimentFigures = TCExpFigs (TCExpMeta, [(Barcode, BCExpFigures)])
---                        | ScanExpFigs (SCExpMeta, [(Barcode, [ScanExpFigure])])
+--                   | ScanExpFigs (SCExpMeta, [(Barcode, [ScanExpFigure])])
 -- 
 -- -- The figures produced from each BarcodeResult in an experiment. 
 -- data BCExpFigures = BCEXFS
@@ -63,7 +63,7 @@ import qualified Data.List as L
 --     , nodeBCAvgBarFig :: Maybe [(Diagram B,
 --                             [[[(NodeName, U.Vector RealNodeState)]]])]
 --     , phenotypeBCAvgBarFigs :: Maybe [(Diagram B,
---                           [[(NodeName, [[(PhenotypeName, U.Vector Double)]])]])]
+--                       [[(NodeName, [[(PhenotypeName, U.Vector Double)]])]])]
 --     }
 
 
@@ -198,7 +198,7 @@ statsCalc :: [B.Vector (U.Vector NodeState)]
     -> (B.Vector (U.Vector RealNodeState), B.Vector (RealNodeState, StdDev))
 statsCalc tmlns = (averagedVecs, B.map meanVarianceUnb averagedVecs)
     where
-        averagedVecs = B.fromList $ U.fromList <$> averagedLs
+        averagedVecs = (B.fromList . fmap U.fromList)  averagedLs
         averagedLs :: [[Double]]
         averagedLs = (mean . U.fromList) <<$>> transposedFTLs
      -- Arrange the node data so that the pulses are top-level

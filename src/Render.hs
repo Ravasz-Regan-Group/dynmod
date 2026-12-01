@@ -9,10 +9,12 @@ module Render
     , renderDMExpOutput
     , renderNBCData
     , renderPhBCData
+    , renderPValData
     )
     where
 
 import Types
+import Figures.PaperValidation
 import Constants
 import Compare
 import Utilities
@@ -26,10 +28,15 @@ import qualified Data.Colour.SRGB as SC
 import qualified Data.Vector.Unboxed as U
 import qualified Data.Vector as B
 import TextShow
+import Statistics.Types
+import Statistics.Distribution.StudentT
+import Statistics.Test.StudentT
+import qualified Data.HashMap.Strict as M
 import qualified Data.List as L
 import qualified Data.List.NonEmpty as NL
 import Data.Function (on)
 import Data.Maybe (fromJust, isNothing)
+import qualified Data.Bifunctor as BF
 
 renderGML :: GML -> T.Text
 renderGML = flip gmlListRender 0
@@ -1254,4 +1261,172 @@ byPulseData :: [(NodeName, [[(PhenotypeName, U.Vector Double)]])]
 byPulseData pairs = zip swNames <$> phData
     where (swNames, phData) = (fmap L.transpose . unzip) pairs
 
+-- Render csv rows for all the Node and Phenotype Responses of the
+-- ObservationPairs of one PaperValidation. Include all the inputs that make
+-- up the barcode we're in, as well as the attID. 
+renderPValData :: LayerNameIndexBimap
+               -> TCExpMeta
+               -> Int
+               -> Barcode
+               -> PaperValidation
+               -> ValidationData
+               -> TL.Text
+renderPValData lniBMap expMeta attID bc pVal dataBundle =
+    (TL.intercalate "\n" . fmap (TL.intercalate ", ")) rowsWPMID
+    where
+        rowsWPMID :: [[TL.Text]]
+        rowsWPMID = (((showtl . pValPMID) pVal) :) <$> rowsWBCPartial
+        rowsWBCPartial = (<> bcPartialRowWAttID) <$> obsPartialRows
+        bcPartialRowWAttID = (showtl attID):bcPartialRow
+        bcPartialRow = renderBarPartialRow <$> bc
+        obsPartialRows :: [[TL.Text]]
+        obsPartialRows = concatMap renderObsPairDataF obsPairsL
+        obsPairsL = (NL.toList . obsPairs) pVal
+        renderObsPairDataF = renderObsPairData lniBMap expName cTypes dataBundle
+        cTypes = pValCellTypes pVal
+        expName = tcExpName expMeta
 
+renderObsPairData :: LayerNameIndexBimap
+                  -> T.Text
+                  -> T.Text
+                  -> ValidationData
+                  -> ObservationPair
+                  -> [[TL.Text]]
+renderObsPairData lniBMap expName cTypes dataBundle obsPair = rows
+    where
+        rows = (frontObsRow <>) <$> rows1
+        rows1 = (<> backObsRow) <$> respRows
+        frontObsRow = [bgEnvC, envChangeC, nodeBGC, nodeChangeC]
+        backObsRow = [showtl cTypes, showtl expName, twConC,
+            twExpC, obsPNameC]
+        obsPNameC = (TL.fromStrict . obsPairName) obsPair
+        (twExpC, twConC) = isoBimap showtl tWindows
+        nodeChangeC = case (controlNodeCh, experimentNodeCh) of
+            ("", "") -> ""
+            _ -> controlNodeCh <> " -> " <> experimentNodeCh
+        (controlNodeCh, experimentNodeCh) = (bimapF . linearF) obsPair
+        bimapF = isoBimap (TL.fromStrict . T.intercalate "; ")
+        linearF = unzip . fmap conExpNAltText . nodeAlterationDiff
+        nodeBGC = "B_G: " <> (TL.intercalate "; " . fmap TL.fromStrict) bgNAltTs
+        bgNAltTs = (fmap nodeAltText . backgroundNodeAlts) obsPair
+        envChangeC = case (fst conEnvDiffTLSs, snd conEnvDiffTLSs) of
+            ("", "") -> ""
+            _ -> fst conEnvDiffTLSs <> " -> " <> snd conEnvDiffTLSs
+        conEnvDiffTLSs = isoBimap (showtlRIC . nameRICF) bgDiff
+        bgDiff = backgroundEnvDiff obsPair
+        nameRICF =  fmap (BF.first (lniBMap BM.!>)) . U.toList
+        bgEnvC = "B_E: " <> showtlRIC namedBGEnvL
+        showtlRIC = TL.intercalate "; " . fmap pairTLF
+        pairTLF (nName, iVal) = (TL.fromStrict nName) <> ":" <> showtl iVal
+        namedBGEnvL = (fmap  (BF.first (lniBMap BM.!>)) . U.toList) bgEnvVec
+        bgEnvVec = backgroundEnvironment obsPair
+        respRows = nRespRows <> phRespRows
+        nRespRows = (uncurry renderNodeResponseRow) <$> (zip nodePairs nResps)
+        phRespRows = (uncurry renderPhResponseRow) <$> (zip phPairs phResps)
+        (nodePairs, phPairs) = splitAt (length nResps) statPairs
+        statPairs :: [((Double, Double), Maybe (Maybe (Test StudentT)))]
+        statPairs = zip preppedValues statTests
+        preppedValues = (concatPair . BF.bimap (fmap (prepNValue . nRespName)) 
+            (fmap (prepPhValue . phRespName))) (nResps, phResps)
+        prepPhValue phN = isoBimap (fst . flip (M.!) phN . 
+            ((phenotypeStatsVD dataBundle) L.!!)) tWindows
+        prepNValue nodeN = isoBimap (fst . flip (B.!) (lniBMap BM.! nodeN) . 
+            ((nodeStatsVD dataBundle) L.!!)) tWindows
+        (nResps, phResps) = (nodeResponses obsPair, phenotypeResponses obsPair)
+        statTests = obsPairStatTest lniBMap dataBundle obsPair
+        tWindows = timeWindows obsPair
+
+renderBarPartialRow :: Bar -> TL.Text
+renderBarPartialRow b = maybe "FullMiss" TL.fromStrict (barPhenotype b)
+
+renderNodeResponseRow :: ((Double, Double), Maybe (Maybe (Test StudentT)))
+                      -> NodeResponse
+                      -> [TL.Text]
+renderNodeResponseRow ((controlAvg, experimentAvg), mmStTest) nResp = rows
+    where
+        rows = [nodeNmC, switchNmC, phNameC, figRefC,
+            expectedResponseC, simulatedResponseC, matchDirOKC,
+            matchSignificantC, matchAcceptableC, pValueC, meanConC, meanExpC,
+            observedChValueC, foldChC, figureCommentC, matchCommentC]
+        matchCommentC = maybe "" showtl (nMatchComment nResp)
+        figureCommentC = (showtl . nRespFigureRef) nResp
+        foldChC = showtl ((experimentAvg - controlAvg) / controlAvg)
+        observedChValueC = showtl (experimentAvg - controlAvg)
+        meanExpC = showtl experimentAvg
+        meanConC = showtl controlAvg
+        pValueC = case mmStTest of
+            Nothing -> sSmallTL
+            Just Nothing -> showtl fakePV
+                where
+                    fakePV :: Double
+                    fakePV | controlAvg /= experimentAvg = 0 | otherwise = 1
+            Just (Just stTest) -> (showtl . pValue . testSignificance) stTest
+        matchAcceptableC = maybe sSmallTL (showtl . matchAcceptableCF . sndOf3)
+            mSimResp
+        matchSignificantC = maybe sSmallTL (showtl . matchSignificantF . sndOf3)
+            mSimResp
+        matchDirOKC = maybe sSmallTL (showtl . matchDirOKF . fstOf3) mSimResp
+        sSmallTL = "Sample Size Too Small"
+        simulatedResponseC = maybe sSmallTL (showtl . thdOf3) mSimResp
+        expectedResponseC = showtl expR
+        figRefC = (TL.fromStrict . nRespFigureRef) nResp
+        phNameC = ""
+        switchNmC = ""
+        mSimResp = case mmStTest of
+            Nothing -> Nothing
+            Just mStTest -> Just $
+                responseResults expR (controlAvg, experimentAvg) mStTest
+        expR = nRespResponse nResp
+        nodeNmC = (TL.fromStrict . nRespName) nResp
+
+matchAcceptableCF :: ExpSignificant -> Bool
+matchAcceptableCF ExpNotAcceptabe = False
+matchAcceptableCF _ = True
+
+matchSignificantF :: ExpSignificant -> Bool
+matchSignificantF ExpSig = True
+matchSignificantF _ = False
+
+matchDirOKF :: ExpDirectionOK -> Bool
+matchDirOKF DirOK = True
+matchDirOKF DirNotOK = False
+
+renderPhResponseRow :: ((Double, Double), Maybe (Maybe (Test StudentT)))
+                    -> PhenotypeResponse
+                    -> [TL.Text]
+renderPhResponseRow ((controlAvg, experimentAvg), mmStTest) phResp = rows
+    where
+        rows = [nodeNmC, switchNmC, phNameC, figRefC,
+            expectedResponseC, simulatedResponseC, matchDirOKC,
+            matchSignificantC, matchAcceptableC,pValueC, meanConC, meanExpC,
+            observedChValueC, foldChC, figureCommentC, matchCommentC]
+        matchCommentC =  maybe "" showtl (phMatchComment phResp)
+        figureCommentC = (showtl . phRespFigureRef) phResp
+        foldChC = showtl ((experimentAvg - controlAvg) / controlAvg)
+        observedChValueC = showtl (experimentAvg - controlAvg)
+        meanExpC = showtl experimentAvg
+        meanConC = showtl controlAvg
+        pValueC = case mmStTest of
+            Nothing -> sSmallTL
+            Just Nothing -> showtl fakePV
+                where
+                    fakePV :: Double
+                    fakePV | controlAvg /= experimentAvg = 0 | otherwise = 1
+            Just (Just stTest) -> (showtl . pValue . testSignificance) stTest
+        matchAcceptableC = maybe sSmallTL (showtl . matchAcceptableCF . sndOf3)
+            mSimResp
+        matchSignificantC = maybe sSmallTL (showtl . matchSignificantF . sndOf3)
+            mSimResp
+        matchDirOKC = maybe sSmallTL (showtl . matchDirOKF . fstOf3) mSimResp
+        sSmallTL = "Sample Size Too Small"
+        simulatedResponseC = maybe sSmallTL (showtl . thdOf3) mSimResp
+        expectedResponseC = showtl expR
+        figRefC = (TL.fromStrict . phRespFigureRef) phResp
+        phNameC = (TL.fromStrict . phRespName) phResp
+        switchNmC = (TL.fromStrict . phRespSwitch) phResp
+        mSimResp = case mmStTest of
+            Nothing -> Nothing
+            Just mStTest -> Just $
+                responseResults expR (controlAvg, experimentAvg) mStTest
+        expR = phRespResponse phResp
+        nodeNmC = ""

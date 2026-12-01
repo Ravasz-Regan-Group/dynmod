@@ -260,7 +260,7 @@ nodeCompare nlPair =
     NodeDiff nName typeMaybe (linkCompare links) (ttCompare nlPair)
     where
         nName = (nodeName . nodeMeta . fst) nodes
-        typeMaybe | pairSame types = Nothing
+        typeMaybe | pairIsEq types = Nothing
                   | otherwise = Just types
         types = isoBimap (nodeType . nodeMeta) nodes
         nodes = isoBimap fst nlPair
@@ -293,8 +293,8 @@ ttCompare inAdjPair = (,) nodes <$> (SD <$> (LD <$> diffLMap)
         diffRMap = Map.fromList <$> (snd <<<$>>> diff)
         diffLMap = Map.fromList <$> (fst <<<$>>> diff)
         sameMap  = Map.fromList <$> (fst <<<$>>> same)
-        same = (filter (pairSame . snd)) <$> zippedLs
-        diff = (filter (not . pairSame . snd)) <$> zippedLs
+        same = (filter (pairIsEq . snd)) <$> zippedLs
+        diff = (filter (not . pairIsEq . snd)) <$> zippedLs
         zippedLs = (uncurry (zipWith (\(a, b) (_, d) -> (a, (b, d)))))
             <$> sortedLists
         sortedLists = isoBimap (L.sort . Map.toList) <$> alignedTables

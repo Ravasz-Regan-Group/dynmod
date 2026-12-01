@@ -105,6 +105,7 @@ library
     , safe-exceptions
     , scientific
     , split
+    , spoon
     , statistics
     , text
     , text-show

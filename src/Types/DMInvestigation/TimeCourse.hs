@@ -65,10 +65,6 @@ instance TextShow TCExpKind where
     showb (GenExp (Just vPVal)) = showbLitString "GenExp" <> showbSpace <>
         showb vPVal
 
-data InputPulse = InputPulse { realInputCoord :: RealInputCoord
-                             , intNodeAlterations :: [IntNodeAlteration]
-                             , inputDuration :: Duration
-                             } deriving (Eq, Show)
 type InputPulseF = Attractor -> [[InputPulse]]
 
 
@@ -117,15 +113,6 @@ instance TextShow ExpStepperKind where
     showb SynchronousNoisy = showbLitString "SynchronousNoisy"
     showb AsynchronousDeterministic = showbLitString "AsynchronousDeterministic"
 
--- The inner run of stepping through the network should be fast-ish, so looking
--- up the NodeIndex each time for node alterations is a bad idea. 
-data IntNodeAlteration = IntNodeLock NodeIndex NodeState LockProbability
-                       | IntGradientNudge NodeIndex
-                                          RangeTop
-                                          BoolNudgeDirection
-                                          NudgeProbability
-                       deriving (Eq, Show, Ord)
-
 -- The output of a TimeCourse experiment, to be rendered to disk for future use.
 -- Eventually this will be a sum type with various procesed options. 
 type TimeCourseOutput = [(Barcode, RepResults)]
@@ -158,19 +145,22 @@ data TCExpOPMeta = TCEOPM
 --   , phBarChartOP :: Maybe
 --   } deriving (Eq, Show)
 
-mkTimeCourse :: ModelMapping -> ModelLayer -> VEXTimeCourse
+mkTimeCourse :: ModelMapping
+             -> ModelLayer
+             -> Maybe VEXValidationOutput
+             -> VEXTimeCourse
              -> Validation [VEXInvestigationInvalid] DMTimeCourse
-mkTimeCourse mM mL (GeneralTC
+mkTimeCourse mM mL mVexValOp (GeneralTC
     inEnv
     expStep
     vexPlss
     mVPVal
-    (VEXTCCMeta exReps fkds mPRMNGSeed mExpNm doWriteRs)) =
-    TCExp <$> expMeta
-          <*> attFilt
-          <*> pure (mkStepper expStep mL)
-          <*> (const <$> listedPulses)
-          <*> pure (mkStdGen <$> mPRMNGSeed)
+    (VEXTCCMeta exReps fkds mPRMNGSeed mExpNm doWriteRs)) = TCExp
+        <$> expMeta
+        <*> attFilt
+        <*> pure (mkStepper expStep mL)
+        <*> ((const . pure) <$> listedPulses)
+        <*> pure (mkStdGen <$> mPRMNGSeed) 
         where
             attFilt = mkAttFilter mM mL inEnv
             expMeta = mkTCExpMeta mM
@@ -179,13 +169,17 @@ mkTimeCourse mM mL (GeneralTC
                                   (fromJust mExpNm)
                                   initialCs
                                   exReps
-                                  (VGenExp mVPVal)
+                                  (VGenExp mPVals)
                                   fkds
                                   mPRMNGSeed
                                   doWriteRs
+            mPVals :: Maybe (VEXPaperValidation
+                           , VEXValidationOutput
+                           , [VEXInputPulse])
+            mPVals = (,,) <$> mVPVal <*> mVexValOp <*> Just vexPlss
             initialCs = ((fromIntegral <<$>>) . initCoord) inEnv
-            listedPulses = pure <$> (traverse (mkInputPulse mL) vexPlss)
-mkTimeCourse mM mL (Pulse1
+            listedPulses = traverse (mkInputPulse mL) vexPlss
+mkTimeCourse mM mL _ (Pulse1
                     (t_0, t_end)
                      inEnv
                      dur
@@ -229,7 +223,7 @@ mkTimeCourse mM mL (Pulse1
                 "-" <> showt dur <> "_wInputs_" <> textInputs
             textInputs = T.intercalate "_" $ inishowt <$> (initCoord inEnv)
             inishowt (aNN, aNS) = aNN <> "-" <> showt aNS
-mkTimeCourse mM mL (KnockDOverE
+mkTimeCourse mM mL _ (KnockDOverE
                     (t_0, t_end)
                      inEnv
                      dur
@@ -266,7 +260,7 @@ mkTimeCourse mM mL (KnockDOverE
         expDetails = "KD_OE_" <> kdoeDetails nAlts <> "_wInputs_" <> textInputs
         textInputs = T.intercalate "_" $ inishowt <$> (initCoord inEnv)
         inishowt (aNN, aNS) = aNN <> "-" <> showt aNS
-mkTimeCourse mM mL (KDOEAtTransition
+mkTimeCourse mM mL _ (KDOEAtTransition
                     (t_0, t_end)
                      inEnv
                      pDur
@@ -512,13 +506,6 @@ mkKDOEAtTrRun intInitialCs intFlipedInitialCs nIAlts (t_0, t_end) pDur offSet
         kdoeEnd = InputPulse intInitialCs nIAlts t_end
         justPulse = InputPulse intFlipedInitialCs [] pDur
 
-mkInputPulse :: ModelLayer -> VEXInputPulse
-             -> Validation [VEXInvestigationInvalid] InputPulse
-mkInputPulse mL (VEXInPt vexRICs vexNAlts vexDuration) =
-    InputPulse <$> mkRealInputCoordinate mL vexRICs
-               <*> mkIntNodeAlterations mL vexNAlts
-               <*> pure vexDuration
-
 mkTCExpMeta :: ModelMapping -> ModelLayer -> T.Text -> T.Text
             -> [(NodeName, RealNodeState)] -> ExperimentReps -> VEXTCExpKind
             -> FigKinds -> ManualSeed -> DoWriteResults
@@ -533,39 +520,11 @@ mkTCExpMeta mM mL expName expDetails initialCs exReps vExKnd figKinds mMSeed
                         <*> pure mMSeed
                         <*> pure doWriteRs
 
--- Construct a RealInputCoord that pins inputs. This follows the convention that
--- each level of a multi-node input is indicated by a one of the nodenames
--- in its DMNode stack. 
-mkRealInputCoordinate :: ModelLayer
-                      -> [(NodeName, RealNodeState)]
-                      -> Validation [VEXInvestigationInvalid] RealInputCoord
-mkRealInputCoordinate mL vexRealPIs
-    | (not . null) pinnedRepeats = Failure
-        [NodeAltPinnedInputsHaveRepeats pinnedRepeats]
-    | (not . null) nonPresentPinned =
-        Failure [UnknownNodesInNodeAltPinnedInputs nonPresentPinned]
-    | (not . null) nonInputNs = Failure
-        [NonInputNodesInNodeAltPinnedInput nonInputNs]
-    | (not . null) oobInputs = Failure
-        [InValidRealPinnedInputs oobInputs properInputs]
-    | otherwise = Success $ mkPinnedVec inPts lniBMap vexRealPIs
-    where
-        LayerSpecs lniBMap _ _ _ = layerPrep mL
-        properInputs = "\nPinned Node(s) must be real values from the following\
-            \ ranges:\n" <> txtInOpts
-        txtInOpts = realTextInputOptions inPts
-        oobInputs = filter (not . isInBand (inputOptions inPts)) vexRealPIs
-        nonInputNs = (fst <$> vexRealPIs) L.\\ inputNodeNames
-        inputNodeNames = mconcat $ (nodeName . nodeMeta) <<$>> inPts
-        inPts = (inputs . modelGraph) mL
-        nonPresentPinned = (fst <$> vexRealPIs) L.\\ mlNodeNames
-        mlNodeNames = (fmap (nodeName . nodeMeta) . layerNodes) mL
-        pinnedRepeats = (repeated . fmap fst) vexRealPIs
 
 mkTCExpKind :: ModelMapping -> ModelLayer -> VEXTCExpKind
             -> Validation [VEXInvestigationInvalid] TCExpKind
-mkTCExpKind mM mL (VGenExp mVPVal) =
-    GenExp <$> (traverse (mkPaperValidation mM mL) mVPVal)
+mkTCExpKind mM mL (VGenExp mVPVals) =
+    GenExp <$> (traverse (mkPaperValidation mM mL) mVPVals)
 mkTCExpKind _ _ VP1 = Success P1
 mkTCExpKind _ _ VKDOE = Success KDOE
 mkTCExpKind _ _ VKDOEAtTr = Success KDOEAtTr
@@ -587,65 +546,6 @@ mkFigKinds mM mL (FigKinds ntcB phtcB nNs sNs) =
         layerNNames = (fmap (nodeName . nodeMeta) . layerNodes) mL
         switchNames = fst <$> nonEmptyPhs
         nonEmptyPhs = nonEmptyPhenotypes mM
-
-mkIntNodeAlterations :: ModelLayer -> [NodeAlteration]
-                     -> Validation [VEXInvestigationInvalid] [IntNodeAlteration]
-mkIntNodeAlterations mL nAlts
-    | (not . null) altRepeats = Failure [NodeAltsRepeat altRepeats]
-    | (not . null) nonPresentAlts =
-        Failure [UnknownNodesInNodeAlts nonPresentAlts]
-    | (not . null) inputAlts = Failure [InputsInNodeAlts inputAlts]
-    | (not . null) oobLocks = Failure [InvalidNodeAltLocks oobLocks properLocks]
-    | otherwise = Success intAlts
-    where
-        intAlts = nodeAltTo2IntNodeAlt mL <$> nAlts
-        properLocks = "\nLocked Node(s) must be integer values from the\
-            \ following options\n" <> txtNodeLockOpts oobLocks mlNodeRanges
-        oobLocks = filter (flip notElem mlNodeStates) lockAltStates
-        lockAltStates = mapMaybe lockState nAlts
-        lockState (GradientNudge _ _ _) = Nothing
-        lockState (NodeLock nName nState _) = Just (nName, nState)
-        mlNodeStates = concatMap rangeSpread mlNodeRanges
-        rangeSpread (nN, nR) = zip (L.repeat nN) [0..nR]
-        mlNodeRanges = nodeRange <$> mlNodes
-        inputAlts = altNodeNames `L.intersect` mlInputNodeNames
-        mlInputNodeNames =
-            (fmap (nodeName . nodeMeta) . mconcat . inputs . modelGraph) mL
-        nonPresentAlts = altNodeNames L.\\ mlNodeNames
-        mlNodeNames = (nodeName . nodeMeta) <$> mlNodes
-        mlNodes = layerNodes mL
-        altRepeats = repeated altNodeNames
-        altNodeNames = nodeAltName <$> nAlts
-
-txtNodeLockOpts :: [(NodeName, NodeState)] -> [NodeRange] -> T.Text
-txtNodeLockOpts oobLocks mlNodeRanges =
-    T.intercalate "\n" $ txtNodeLockOpt mlNodeRanges <$> oobLocks
-    where
-        txtNodeLockOpt :: [NodeRange] -> (NodeName, NodeState) -> T.Text
-        txtNodeLockOpt nRanges (altName, _) = altName <> theRange
-            where
-                theRange = ":x, x ∈ " <> showt [0..rTop]
-                -- txtNodeLockOpts is never evaluated unless I already know that
-                -- the node in the NodeLock exists in the ModelLayer
-                rTop = (snd . fromJust . L.find ((==) altName . fst)) nRanges
-
-nodeAltTo2IntNodeAlt :: ModelLayer -> NodeAlteration -> IntNodeAlteration
-nodeAltTo2IntNodeAlt mL (NodeLock nName nState lProb) =
-    IntNodeLock nIndex nState lProb
-    where
-        nIndex = lniBMap BM.! nName
-        LayerSpecs lniBMap _ _ _ = layerPrep mL
-nodeAltTo2IntNodeAlt mL (GradientNudge nName nDirection nProb) =
-    IntGradientNudge nIndex rangeTop boolND nProb
-    where
-        rangeTop = snd $ lrVec U.! nIndex
-        nIndex = lniBMap BM.! nName
-        boolND = nDirection == NudgeUp
-        LayerSpecs lniBMap lrVec _ _ = layerPrep mL
-
-nodeAltName :: NodeAlteration -> NodeName
-nodeAltName (NodeLock nName _ _) = nName
-nodeAltName (GradientNudge nName _ _) = nName
 
 -- Pretty print the possible integer pinnings for environmental inputs. 
 textInputOptions :: [[DMNode]] -> T.Text

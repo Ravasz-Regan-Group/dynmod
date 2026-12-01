@@ -343,7 +343,7 @@ errorPhcheck phs = case (length . fingerprint) phs of
 
 phErrSubloopCheck :: [SubSpace] -> PhenotypeError -> Maybe PhenotypeName
 phErrSubloopCheck fPrint phErr
-    | all pairSame fPrintPairs = Nothing
+    | all pairIsEq fPrintPairs = Nothing
     | otherwise = Just $ phErrorName phErr
     where
         fPrintPairs = zip fPrint $ phErrorFingerprint phErr
@@ -564,7 +564,7 @@ linkEffectCheck (dmNode, linksWNNs)
                         \ LinkEffect " <> show incLE <> ", but its actual\
                         \ behavior is " <> show corLE
                     (aligned, misAligned) =
-                        (isoBimap length . L.partition pairSame) lInputPairs
+                        (isoBimap length . L.partition pairIsEq) lInputPairs
                     linkMax = (maximum . fmap fst) lInputPairs
                     lInputPairs = (fmap . BF.first) (U.! lIndex) tTPairs
                     tTPairs = Map.toList tTable

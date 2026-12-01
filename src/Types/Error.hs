@@ -92,7 +92,8 @@ data VEXInvestigationInvalid =
     | EnvironmentalDefaultHasRepeats [NodeName]
     | UnknownNodesInEnvironmentalDefault [NodeName]
     | NonInputNodesInEnvironmentalDefault [NodeName]
-    | InValidRealEnvironmentalDefaultInputs [(NodeName, RealNodeState)] T.Text
+    | InValidRealEnvironmentalDefaultInputs [(NodeName, NodeState)] T.Text
+    | MissingEnvironmentalDefaultInputs T.Text
     deriving (Eq, Show, Ord)
 
 vexErrorPrep :: VEXInvestigationInvalid -> T.Text
@@ -291,6 +292,8 @@ vexErrorPrep (NonInputNodesInEnvironmentalDefault nonInputNs) =
 vexErrorPrep (InValidRealEnvironmentalDefaultInputs oobInputs properInputs) =
     "InValidRealEnvironmentalDefaultInputs: " <>
         T.intercalate ", " (showt <$> oobInputs) <> properInputs
+vexErrorPrep (MissingEnvironmentalDefaultInputs missingInputErrT) =
+    "MissingEnvironmentalDefaultInputs: " <> missingInputErrT
 
 
 

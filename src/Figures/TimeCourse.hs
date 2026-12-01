@@ -421,8 +421,12 @@ expGuideDia mL exMeta stripHt pSps = expTypeText ||| pulseDia
         LayerSpecs lniBMap _ _ _ = layerPrep mL
         mLInputNames =
             ((fmap . fmap) (nodeName . nodeMeta) . inputs . modelGraph) mL
-        expTypeText = tText' stripHt (showt expKnd <> " ")
+        expTypeText = tText' stripHt (expGuideTPrep expKnd <> " ")
         expKnd = tcExpKind exMeta
+
+expGuideTPrep :: TCExpKind -> T.Text
+expGuideTPrep (GenExp _) = "GenExp"
+expGuideTPrep otherExpKind = showt otherExpKind
 
 pulseSpacingDia :: Double
                 -> (Int, [[(NodeName, RealNodeState)]], [NodeAlteration])

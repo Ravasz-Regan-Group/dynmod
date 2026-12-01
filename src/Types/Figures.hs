@@ -97,6 +97,14 @@ data NodeAlteration = NodeLock NodeName NodeState LockProbability
                                     NudgeProbability
                     deriving (Eq, Show, Ord)
 
+instance TextShow NodeAlteration where
+    showb (NodeLock nName nState lProb) =
+        showbLitString "NodeLock" <> showbSpace <> showb nName <> showbSpace <>
+        showb nState <> showbSpace <> showb lProb
+    showb (GradientNudge nName nDirection lProb) =
+        showbLitString "GradientNudge" <> showbSpace <> showb nName <>
+        showbSpace <> showb nDirection <> showbSpace <> showb lProb
+
 isNodeLock :: NodeAlteration -> Bool
 isNodeLock (NodeLock _ _ _) = True
 isNodeLock (GradientNudge _ _ _) = False
@@ -169,7 +177,6 @@ mkPhColorMap mM cMap = (M.fromList . concatMap phBlendF) nonEmptyPhSWs
         nameBatchF ph = (phenotypeName ph, phErrorNames)
           where phErrorNames = (fmap phErrorName . phenotypeErrors) ph
         cBlends = phTCBlend 0.85 (cMap M.! nN) (L.length phs)
-    
     nonEmptyPhSWs = ((fmap . fmap) snd . nonEmptyPhenotypes) mM
 
 alphaBlend :: Double -> LocalColor -> Int -> [LocalAlphaColor]

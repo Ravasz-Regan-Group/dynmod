@@ -14,6 +14,11 @@ module ReadWrite
   , writeFileL
   , tryWriteFile
   , WriteError
+  -- * Appending
+  , appendFile
+  , appendFileL
+  , tryAppendFile
+  , AppendError
   -- * Re-exports
   , IOError
   , UnicodeException (DecodeError)
@@ -51,6 +56,8 @@ data ReadError
 
 type WriteError = IOError
 
+type AppendError = IOError
+
 -- | Read the contents of a UTF-8 encoded text file.
 --
 -- May throw 'IOError' or 'UnicodeException'. To handle these errors in 'Either'
@@ -78,8 +85,7 @@ tryReadFile path =
 -- May throw 'IOError'. To handle this error in 'Either' instead, use
 -- 'tryWriteFile'.
 writeFile :: Path base Path.File -> T.Text -> IO ()
-writeFile path text =
-  BS.writeFile (Path.toFilePath path) (TE.encodeUtf8 text)
+writeFile path text = BS.writeFile (Path.toFilePath path) (TE.encodeUtf8 text)
 
 -- | Write text to a file in a UTF-8 encoding.
 --
@@ -93,6 +99,20 @@ first :: (a -> a') -> Either a b -> Either a' b
 first f (Left x) = Left (f x)
 first _ (Right x) = Right x
 
+-- | Append text to a file in a UTF-8 encoding.
+--
+-- May throw 'IOError'. To handle this error in 'Either' instead, use
+-- 'tryAppendFile'.
+appendFile :: Path base Path.File -> T.Text -> IO ()
+appendFile path text = BS.appendFile (Path.toFilePath path) (TE.encodeUtf8 text)
+
+-- | Append text to a file in a UTF-8 encoding.
+--
+-- Any 'IOError' that occurs is caught and returned on the 'Left' side of the
+-- 'Either'. To throw the exception instead, use 'appendFile'.
+tryAppendFile :: Path base Path.File -> T.Text -> IO (Either AppendError ())
+tryAppendFile path text = Exception.tryIO (appendFile path text)
+
 -- | Lazy read and write.
 readFileL :: Path base Path.File -> IO TL.Text
 readFileL path = TEL.decodeUtf8 <$> BSL.readFile (Path.toFilePath path)
@@ -101,3 +121,6 @@ writeFileL :: Path base Path.File -> TL.Text -> IO ()
 writeFileL path text =
     BSL.writeFile (Path.toFilePath path) (TEL.encodeUtf8 text)
 
+appendFileL :: Path base Path.File -> TL.Text -> IO ()
+appendFileL path text =
+    BSL.appendFile (Path.toFilePath path) (TEL.encodeUtf8 text)

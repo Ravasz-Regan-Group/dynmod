@@ -28,6 +28,7 @@ import Types.Simulation
 import Types.Figures
 import Types.Error
 import Types.DMInvestigation.TimeCourse
+import Types.DMInvestigation.PaperValidation
 import Types.VEXInvestigation
 import Data.Validation
 import qualified Data.Text as T

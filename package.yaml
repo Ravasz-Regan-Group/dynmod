@@ -91,6 +91,7 @@ library:
   - hxt
   - lens
   - data-default-class
+  - spoon
 
 executables:
   dynmod:

@@ -151,6 +151,10 @@ curry3 f a b c = f (a,b,c)
 uncurry3 :: (a -> b -> c -> d) -> ((a, b, c) -> d)
 uncurry3 f ~(a,b,c) = f a b c
 
+-- Convert a curried function to a function on a quad.
+uncurry4 :: (a -> b -> c -> d -> e) -> ((a, b, c, d) -> e)
+uncurry4 f ~(a,b,c,d) = f a b c d
+
 concatPair :: Monoid a => (a, a) -> a
 concatPair (x, y) = x <> y
 
@@ -195,9 +199,6 @@ mkOrderHashMap xs = M.fromList (zip xs ([1..] :: [Int]))
 
 lrUniques :: Ord a => [a] -> [a] -> ([a], [a])
 lrUniques xs ys = (xs L.\\ ys, ys L.\\ xs)
-
-pairSame :: Eq a => (a, a) -> Bool
-pairSame (x, y) = x == y
 
 isoBimap :: Bifunctor p => (a -> b) -> p a a -> p b b
 isoBimap f = bimap f f

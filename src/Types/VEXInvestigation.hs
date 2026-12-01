@@ -100,8 +100,9 @@ data VEXValidationOutput = VEXValidationOutput {
 -- PaperValidations in the VEX file, so we know to display any chages to this
 -- default environment in output figures. As a reminder: some inputs are
 -- composed of mutiple boolean DMNodes as opposed to a single integer valued
--- DMNodes for bullshit legacy reasons. 
-      vexEnvDefault :: [(NodeName, RealNodeState)]
+-- DMNodes for bullshit legacy reasons. Note that these defaults must be
+-- integer-valued. 
+      vexEnvDefault :: [(NodeName, NodeState)]
     , vexDoAllFigures :: Bool
     , vexDoFailureFigures :: Bool
     } deriving (Eq, Show)
@@ -111,11 +112,12 @@ data VEXPaperValidation = VEXPValue (NL.NonEmpty VEXObservationPair)
                                     T.Text
                           deriving (Eq, Show)
 
-data VEXTCExpKind = VP1
-                  | VKDOE
-                  | VKDOEAtTr
-                  | VGenExp (Maybe VEXPaperValidation)
-                  deriving (Eq, Show)
+data VEXTCExpKind =
+      VP1
+    | VKDOE
+    | VKDOEAtTr
+    | VGenExp (Maybe (VEXPaperValidation, VEXValidationOutput, [VEXInputPulse]))
+    deriving (Eq, Show)
 
 -- We don't know which NodeResponses or PhenotypeResponse will have 
 -- MatchComments in the VEX file, so the initial parse puts them in the
@@ -143,20 +145,16 @@ data VEXNodeResponse = VNResp NodeName
                     deriving (Eq, Show)
                               
 data VEXResponse = VUp
-                 | VUpSmall
                  | VUpNs
                  | VDown
-                 | VDownSmall
                  | VDownNs
                  | VNoChange
                  deriving (Eq, Show)
 
 instance TextShow VEXResponse where
     showb VUp = "UP"
-    showb VUpSmall = "UP_small"
     showb VUpNs = "UP_NS"
     showb VDown = "DOWN"
-    showb VDownSmall = "DOWN_small"
     showb VDownNs = "DOWN_NS"
     showb VNoChange = "NO_CHANGE"
 
@@ -380,19 +378,39 @@ realTextInputOptions inPtNDs = T.intercalate "\n" $ realTxtInputOpt <$> inPtNDs
                 firstRange = head rNS <> ":x, x ∈ [0,1]"
                 rNS = L.reverse $ (nodeName . nodeMeta) <$> ns
 
--- Is a real-valued input pinned within its valid range?
-isInBand :: [[(NodeName, Int)]] -> (NodeName, RealNodeState) -> Bool
-isInBand inOpts (pinName, pinRealState) = case nodeOptsStates of
+-- Pretty print the possible integer-valued pinnings for environmental inputs. 
+intTextInputOptions :: [[DMNode]] -> T.Text
+intTextInputOptions inPtNDs = T.intercalate "\n" $ intTxtInputOpt <$> inPtNDs
+    where
+        intTxtInputOpt :: [DMNode] -> T.Text
+        intTxtInputOpt [] = T.empty
+        intTxtInputOpt [n] = nName <> theRange
+            where
+                theRange = ":x, x ∈ " <> showt [0..nRange]
+                (nName, nRange) = nodeRange n
+        intTxtInputOpt ns = T.intercalate "\n" $ firstRange:
+            (otherOpts <$> rNS)
+            where
+                otherOpts nN = nN <> ":x, x ∈ (0,1]"
+                firstRange = head rNS <> ":x, x ∈ [0,1]"
+                rNS = L.reverse $ (nodeName . nodeMeta) <$> ns
+
+-- Is an input pinned within its valid range?
+isInBand :: (Num a, Ord a)
+         => [[(NodeName, Int)]]
+         -> (NodeName, a)
+         -> Bool
+isInBand inOpts (pinName, pinState) = case nodeOptsStates of
     [] -> False
 -- If there is only one NodeName match, that means it is a binary node which is
 -- part of a mulit-node input, and also not the bottom of such an input stack.
 -- Otherwise it would show up at least twice. Thus, the bottom of the range is
 -- taken by the node below it in the stack and the correct range is exclusive on
 -- that end. 
-    [i] -> pinRealState > (fromIntegral i - 1.0) &&
-           pinRealState <= (fromIntegral i)
-    is -> pinRealState >= ((fromIntegral . minimum) is) &&
-          pinRealState <= ((fromIntegral . maximum) is) 
+    [i] -> pinState > (fromIntegral i - 1) &&
+           pinState <= (fromIntegral i)
+    is -> pinState >= ((fromIntegral . minimum) is) &&
+          pinState <= ((fromIntegral . maximum) is) 
     where
         nodeOptsStates = snd <$> nodeOpts
         nodeOpts = filter ((==) pinName . fst) $ mconcat inOpts

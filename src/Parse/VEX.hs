@@ -158,7 +158,7 @@ layerParameterParse = between (symbol "LayerParameters{")
                         <*> toPermutation samplingParse
                         <*> toPermutationWithDefault Nothing
                             (Just <$> inputSpaceDiagramParse)
-                        <*> toPermutation (many experimentParse)
+                        <*> toPermutation (some experimentParse)
                         <*> toPermutationWithDefault Nothing
                             (Just <$> validationOutputParse)
     ) >>= validationOutputCheck
@@ -354,6 +354,12 @@ realCoordParse rw = rword rw >> colon >>
         ((,) <$> variable <*> (colon >> (toRealFloat <$> number)))
      comma)
 
+intCoordParse :: T.Text -> Parser [(NodeName, NodeState)]
+intCoordParse rw = rword rw >> colon >>
+    (sepBy1 
+        ((,) <$> variable <*> (colon >> integer))
+     comma)
+
 manualScanNameParse :: Parser (Maybe ScanName)
 manualScanNameParse = Just <$> (identifier "ScanName")
 
@@ -444,10 +450,12 @@ timeWindowsParse = (lexeme . try) $
 -- Here we check that the selected time windows are possible, BUT ALSO, shift
 -- them to 0-indexing. 
 timeWindowCheck :: VEXTimeCourse -> Parser VEXTimeCourse
-timeWindowCheck genEx@(GeneralTC _ _ iptPulses (Just vPVal) _) = genEx <$
-    ((traverse (timeWindowCheck' (length iptPulses))) vexObsPs)
+timeWindowCheck (GeneralTC a b iptPulses (Just vPVal) c) = newGenTC
     where
-        VEXPValue vexObsPs _ _ = vPVal
+        newGenTC = GeneralTC a b iptPulses <$> (Just <$> newVPVal) <*> pure c
+        newVPVal = VEXPValue <$> tcVexOPs <*> pure d <*> pure e
+        tcVexOPs = traverse (timeWindowCheck' (length iptPulses)) vexObsPs
+        VEXPValue vexObsPs d e = vPVal
 timeWindowCheck otherTC = pure otherTC
 
 timeWindowCheck' :: Int -> VEXObservationPair -> Parser VEXObservationPair
@@ -484,10 +492,8 @@ labelParse = (lexeme . try) (T.pack <$> (some
 responseParse :: Parser VEXResponse
 responseParse = (lexeme . try) $
         VUp        <$ rword "UP"
-    <|> VUpSmall   <$ rword "UP_small"
     <|> VUpNs      <$ rword "UP_NS"
     <|> VDown      <$ rword "DOWN"
-    <|> VDownSmall <$ rword "DOWN_small"
     <|> VDownNs    <$ rword "DOWN_NS"
     <|> VNoChange  <$ rword "NO_CHANGE"
 
@@ -505,9 +511,14 @@ phenotypeResponseParse = do
 
 matchCommentsParse :: Parser [(T.Text, T.Text)]
 matchCommentsParse = between (symbol "MatchComments{") (symbol "MatchComments}")
-    (some ((,) <$> variable <*> (hcolon >> (T.pack <$> (
-                        manyTill (anySingle <?> "matchCommentParse") eol
-    )))))
+    (some matchCommentParse)
+
+matchCommentParse :: Parser (T.Text, T.Text)
+matchCommentParse = (,)
+  <$> variable
+  <*> ((lexeme . try)
+    (hcolon >> T.pack <$> manyTill (anySingle <?> "matchCommentParse") eol))
+    
 
 -- If we have parsed any Match Comments, do they all map to node or phenotype
 -- responses? Plus various other consistency checks. 
@@ -791,7 +802,7 @@ validationOutputParse :: Parser VEXValidationOutput
 validationOutputParse = between (symbol "ValidationOutput{")
                                 (symbol "ValidationOutput}")
     (runPermutation $ VEXValidationOutput
-        <$> toPermutation (realCoordParse "EnvironmentalDefault")
+        <$> toPermutation (intCoordParse "EnvironmentalDefault")
         <*> toPermutationWithDefault True (boolVariableParse "AllFigures")
         <*> toPermutationWithDefault True (boolVariableParse "FailureFigures")
     )

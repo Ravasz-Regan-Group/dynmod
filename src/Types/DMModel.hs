@@ -622,12 +622,11 @@ tTableToAssigns nN gO tT = tableToLogical (gO <> [nN]) inputRows outputs
         deVec (v, o) = (U.toList v, o)        
 
 assignsToTTable :: GateOrder -> [NodeStateAssign] -> TruthTable
-assignsToTTable gO ass = Map.fromList $ inputF <$> stateCombos
+assignsToTTable gO ass = (Map.fromList . fmap inputF . sequence) nStates
     where
         inputF x  = (U.fromList x, resultF x)
 --         OPTIMIZATION
         resultF = unsafeGateEval ass . Map.fromList . zip nNames
-        stateCombos = sequenceA nStates
         (nNames, nStates) = unzip orderedStateRanges
 --     Make sure that the comboList ends up ordered by the NodeGates GateOrder
         orderedStateRanges = sortWithOrderOn fst gO stateRanges
@@ -709,6 +708,8 @@ unsafeEval (Binary Or expr1 expr2) ns =
     (||) (unsafeEval expr1 ns) (unsafeEval expr2 ns)
 unsafeEval (GateConst nName nState) ns = nState == (ns Map.! nName)
 unsafeEval (GateLit b) _ = b
+{-# INLINE unsafeEval #-}
+
 
 -- ditto
 unsafeGateEval :: HasCallStack

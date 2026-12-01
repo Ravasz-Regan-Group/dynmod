@@ -58,7 +58,7 @@ experimentDMMS :: Path Abs File
                     (FileFormatVersion, (DMModel, CitationDictionary))
                -> IO ()
 experimentDMMS _ _ (Left err) = PS.pPrint (M.errorBundlePretty err)
-experimentDMMS f experiment (Right parsed) = do
+experimentDMMS dmmsFPAth experiment (Right parsed) = do
     let dmModel = (fst . snd) parsed
         fLayer = fineLayer dmModel
     putStrLn "Good parse"
@@ -66,10 +66,10 @@ experimentDMMS f experiment (Right parsed) = do
     let (dmmsMMap, _) = modelMappingSplit mMap
     case experiment of
         AttractorFind (EParams rN nN nProb) ->
-            void $ attFindDMMS f dmmsMMap mEnv
+            void $ attFindDMMS dmmsFPAth dmmsMMap mEnv
             where mEnv = (fLayer, SamplingParameters rN nN nProb [])
         GridSearch ((EParams rN nN nProb), mult) ->
-            gridDMMS f dmmsMMap mult mEnv
+            gridDMMS dmmsFPAth dmmsMMap mult mEnv
             where mEnv = (fLayer, SamplingParameters rN nN nProb [])
         VEX vexText -> do
             vexFilePath <- resolveFile' $ T.unpack $ vexText
@@ -78,7 +78,7 @@ experimentDMMS f experiment (Right parsed) = do
             let vexFileNameStr = toFilePath vexFilePath
             case vexFileExt of
                 ".vex" ->
-                    runVEX f vexFilePath dmModel pOut
+                    runVEX dmmsFPAth vexFilePath dmModel pOut
                     where pOut = M.runParser experimentFileParse
                                              vexFileNameStr
                                              vexFileContent
@@ -89,7 +89,7 @@ attFindDMMS :: Path Abs File
             -> DMMSModelMapping
             -> ModelEnv
             -> IO (HS.HashSet Attractor)
-attFindDMMS f mMap (fLayer, sParams) = do
+attFindDMMS dmmsFPAth mMap (fLayer, sParams) = do
     gen <- initStdGen
     let LayerSpecs lniBMap _ _ _ = layerPrep fLayer
         ins = (inputs . modelGraph) fLayer
@@ -104,18 +104,18 @@ attFindDMMS f mMap (fLayer, sParams) = do
         PS.pPrint $ limitedInputs sParams
     let atts = evalState (attractors (fLayer, sParams)) gen
         attPs = (randomN sParams, noisyN sParams, noisyP sParams)
-    writeAttractorBundle f lniBMap mMap attPs Nothing atts
+    writeAttractorBundle dmmsFPAth lniBMap mMap attPs Nothing atts
     pure atts
 
 gridDMMS :: Path Abs File -> DMMSModelMapping -> Int -> ModelEnv -> IO ()
-gridDMMS f mMap mult mEnv@(fLayer, sParams) = do
+gridDMMS dmmsFPAth mMap mult mEnv@(fLayer, sParams) = do
     gen <- initStdGen
     let LayerSpecs lniBMap _ _ _ = layerPrep fLayer
         attGrid = evalState (attractorGrid mEnv mult) gen
         doublesGrid = (fromIntegral . HS.size) <<$>> attGrid
         hMapDia = attractorHeatMapDia doublesGrid mult
         allAtts = mconcat $ mconcat <$> attGrid
-    (fName, _) <- splitExtension $ filename f
+    (fName, _) <- splitExtension $ filename dmmsFPAth
     let fNameString = fromRelFile fName
         hMapFileName = fNameString ++
                           "_att_HM_" ++
@@ -128,7 +128,7 @@ gridDMMS f mMap mult mEnv@(fLayer, sParams) = do
     let heatMapFPath = toFilePath hMapFileNameRelWExt
     renderCairo heatMapFPath (mkWidth 1600) hMapDia
     let (rN, nP, nN) = (randomN sParams, noisyN sParams, noisyP sParams)
-    writeAttractorBundle f lniBMap mMap (rN, nP, nN) (Just mult) allAtts
+    writeAttractorBundle dmmsFPAth lniBMap mMap (rN, nP, nN) (Just mult) allAtts
 
 -- Write out an AttractorBundle to disk. 
 writeAttractorBundle :: Path Abs File
@@ -138,8 +138,8 @@ writeAttractorBundle :: Path Abs File
                      -> Maybe Int
                      -> (HS.HashSet Attractor)
                      -> IO ()
-writeAttractorBundle f lniBMap mapping (rN, nN, nP) mMult atts = do
-    (fName, _) <- splitExtension $ filename f
+writeAttractorBundle dmmsFPAth lniBMap mapping (rN, nN, nP) mMult atts = do
+    (fName, _) <- splitExtension $ filename dmmsFPAth
     let attVecList = HS.toList atts
         attNumber = length attVecList
         reorderedAttList =
@@ -188,14 +188,14 @@ runVEX :: Path Abs File
        -> Either (M.ParseErrorBundle T.Text Void) VEXInvestigation
        -> IO ()
 runVEX _ _ _ (Left err) = PS.pPrint (M.errorBundlePretty err)
-runVEX dmmsPath vexPath dmModel (Right (dmmsFilePStr, vexLayerExpSpecs)) = do
+runVEX dmmsPath vexFPath dmModel (Right (dmmsFilePStr, vexLayerExpSpecs)) = do
     vexDMMSFILEPath <- resolveFile' dmmsFilePStr
     case dmmsPath == vexDMMSFILEPath of
         False -> fail errMessage
             where
                 errMessage = "The parsed DMMS file: " <> toFilePath dmmsPath <>
                     "\n  and the DMMSFile from " <>
-                    toFilePath (filename vexPath) <> ": " <>
+                    toFilePath (filename vexFPath) <> ": " <>
                     toFilePath vexDMMSFILEPath <> "\n  do not match. "
         True -> case mkDMInvestigation dmModel vexLayerExpSpecs of
             Failure errs -> do
@@ -208,7 +208,7 @@ runVEX dmmsPath vexPath dmModel (Right (dmmsFilePStr, vexLayerExpSpecs)) = do
                 let cMap = mkColorMap dmModel
                 gen <- initStdGen
                 putStrLn "Running experiments..."
-                mEMarkss <- runInvestigationIO dmmsPath cMap gen $
+                mEMarkss <- runInvestigationIO dmmsPath vexFPath cMap gen $
                         zip attSets lExpSpecs
                 let allMarks = (catMaybes . concat) mEMarkss
                     numExp = sum $ (length . experiments) <$> lExpSpecs
@@ -225,13 +225,12 @@ runVEX dmmsPath vexPath dmModel (Right (dmmsFilePStr, vexLayerExpSpecs)) = do
 
 -- A simple write to disk of the Diagram Bs for now. 
 simpleSCWrite :: Path Abs Dir -> (T.Text, Diagram B) -> IO ()
-simpleSCWrite f (fName, dia) = do
+simpleSCWrite bcAbsDir (fName, dia) = do
     relFileName <- parseRelFile (T.unpack fName)
     relFileNameWExt <- addExtension ".pdf" relFileName
-    let absFileNameWExt = (f </> relFileNameWExt) :: Path Abs File
-        fPath = toFilePath absFileNameWExt
-    ensureDir f
-    renderCairo fPath (mkWidth 1600) dia
+    let absFileNameWExt = (bcAbsDir </> relFileNameWExt) :: Path Abs File
+    ensureDir bcAbsDir
+    renderCairo (toFilePath absFileNameWExt) (mkWidth 1600) dia
 
 writeExpBCFig :: Path Abs Dir
               -> T.Text
@@ -251,8 +250,7 @@ writeExpBCFig dirFull expDetails (bc, expDias) attID = do
             relFileName <- parseRelFile rFString
             relFileNameWExt <- addExtension ".pdf" relFileName
             let absFileNameWExt = dirFull </> relFileNameWExt
-                fPath = toFilePath absFileNameWExt
-            renderCairo fPath (mkWidth 1600) expDia
+            renderCairo (toFilePath absFileNameWExt) (mkWidth 1600) expDia
         expDs -> do
             let bcPatterns =
                     (mconcat . fmap barFNPattern) bc <> "_attID_" <> showt attID
@@ -267,8 +265,7 @@ writeAttAlteredExpBCFig dirFull (rFString, expDia) = do
     relFileName <- parseRelFile rFString
     relFileNameWExt <- addExtension ".pdf" relFileName
     let absFileNameWExt = dirFull </> relFileNameWExt
-        fPath = toFilePath absFileNameWExt
-    renderCairo fPath (mkWidth 1600) expDia
+    renderCairo (toFilePath absFileNameWExt) (mkWidth 1600) expDia
 
 -- Make the part of the filename for the time series figures associated with a
 -- particular Bar in a particular Barcode. If the Bar has matched to a
@@ -370,25 +367,24 @@ updateDMMS f dmmsContent u = updateDMMS' u where
           RW.writeFile tPFPath tPurgedDMMSText
 
 procedureDMMS :: Path Abs File
-         -> Procedures
-         -> Either
-                (M.ParseErrorBundle T.Text Void)
-                (FileFormatVersion, (DMModel, CitationDictionary))
-         -> IO ()
+              -> Procedures
+              -> Either (M.ParseErrorBundle T.Text Void)
+                        (FileFormatVersion, (DMModel, CitationDictionary))
+              -> IO ()
 procedureDMMS _ _ (Left err) = PS.pPrint (M.errorBundlePretty err)
-procedureDMMS f options (Right parsed) = do
+procedureDMMS dmmsFPath options (Right parsed) = do
     let dmModel = (fst . snd) parsed
         citeDict = (snd . snd) parsed
         fileVersion = fst parsed
     putStrLn "Good parse"
     when (pubWarn options)
-        (pubWWrite f (dmModel, citeDict))
+        (pubWWrite dmmsFPath (dmModel, citeDict))
     when (layerILevels options)
         (inputPP dmModel)
     when (suppPDF options)
-        (writeSupp f (snd parsed))
+        (writeSupp dmmsFPath (snd parsed))
     when (gmlWrite options)
-        (writeGML f dmModel)
+        (writeGML dmmsFPath dmModel)
     when (parseTest options) $ do
         pTest <- parseRelFile "test/parseTest.dmms"
         let modelRender = renderDMMS fileVersion dmModel citeDict
@@ -396,7 +392,7 @@ procedureDMMS f options (Right parsed) = do
 --         pTest <- parseRelFile "test/parseTest.hs"
 --         RW.writeFile pTest $ TL.toStrict $ PS.pShowNoColor $ dmModel
     when (ttWrite options)
-        (ttFWrite f
+        (ttFWrite dmmsFPath
                   (layerTTs <$> (modelLayers dmModel))
                   (mkBooleanNet dmModel)
                   (let dmmsMMaps = ((fst . modelMappingSplit) <$>
@@ -407,9 +403,9 @@ procedureDMMS f options (Right parsed) = do
                    in zip mNs mMs)
         )
     when (sbmlWrite options)
-        (writeSBML f dmModel)
+        (writeSBML dmmsFPath dmModel)
     when (coordColors options)
-        (graphDetailWrite f dmModel)
+        (graphDetailWrite dmmsFPath dmModel)
 
 
 -- Write an SBML file to disk, created from the Fine layer of the DMModel in
@@ -441,8 +437,8 @@ ttFWrite :: Path Abs File
          -> [(ModelName, BooleanNet)]
          -> [(ModelName, T.Text)]
          -> IO ()
-ttFWrite mFilePath fs bNetPs mMs = do
-    (pathNoExt, _) <- splitExtension mFilePath
+ttFWrite dmmsFPath fs bNetPs mMs = do
+    (pathNoExt, _) <- splitExtension dmmsFPath
     let ttFiles = snd <<$>> (snd <$> fs)
         ttFileNames = (T.unpack . fst) <<$>> (snd <$> fs)
         bNFiles = snd <$> bNetPs
@@ -470,9 +466,9 @@ ttFWrite mFilePath fs bNetPs mMs = do
 
 -- Write publication warnings to disk
 pubWWrite :: Path Abs File -> (DMModel, CitationDictionary) -> IO ()
-pubWWrite file x = do
-    (fName, _) <- splitExtension $ filename file
-    let dir = parent file
+pubWWrite dmmsFPath x = do
+    (fName, _) <- splitExtension $ filename dmmsFPath
+    let dir = parent dmmsFPath
         fWarningStr = fNameStr ++ "_warnings"
         fNameStr = fromRelFile fName
     warningFileName <- parseRelFile fWarningStr
@@ -489,8 +485,8 @@ pubWWrite file x = do
 
 -- Write DMNode coordinates & colors to a file
 graphDetailWrite :: Path Abs File -> DMModel -> IO ()
-graphDetailWrite file dmM = do
-    let dir = parent file
+graphDetailWrite dmmsPath dmM = do
+    let dir = parent dmmsPath
         layers = modelLayers dmM
         gDetail n = (nodeName md, nodeColor md, nodeCoordinate md)
             where md = nodeMeta n
@@ -505,28 +501,28 @@ graphDetailWrite file dmM = do
     zipWithM_ RW.writeFile paths textDetails
  
 writeSupp :: Path Abs File -> (DMModel, CitationDictionary) -> IO ()
-writeSupp f (dmM, cd) = do
+writeSupp dmmsFPath (dmM, cd) = do
     let texText = render $ runReader sM_LaTeX dmM
     let bibText = mkBibFile cd
-    (mFileNameNoExt, _) <- splitExtension $ filename f
-    let mDirPath = parent f
+    (mFileNameNoExt, _) <- splitExtension $ filename dmmsFPath
+    let dmmsDirPath = parent dmmsFPath
         dirFileStr = (toFilePath mFileNameNoExt) ++ "_SM"
-    dir <- parseRelDir dirFileStr 
-    let fPath :: Path Abs Dir; fPath = mDirPath </> dir
-    ensureDir fPath
+    supplementaryDir <- parseRelDir dirFileStr 
+    let absSupplementaryPath = dmmsDirPath </> supplementaryDir
+    ensureDir absSupplementaryPath
     tFile <- parseRelFile dirFileStr
     bStem <- parseRelFile "references"
-    let file = fPath </> tFile
-        bFile = fPath </> bStem
+    let file = absSupplementaryPath </> tFile
+        bFile = absSupplementaryPath </> bStem
     texFileWExt <- addExtension ".tex" file
     bibFileWExt <- addExtension ".bib" bFile
     RW.writeFile texFileWExt texText
     RW.writeFile bibFileWExt bibText        
 
 writeGML :: Path Abs File -> DMModel -> IO ()
-writeGML f dnM = do
+writeGML dmmsFPath dnM = do
     let gmlText = (renderGML . toGML) dnM
-    (gFileNameNoExt, _) <- splitExtension f
+    (gFileNameNoExt, _) <- splitExtension dmmsFPath
     gFileName <- addExtension ".gml" gFileNameNoExt
     RW.writeFile gFileName gmlText
 
@@ -576,7 +572,7 @@ figureDMMS :: Path Abs File
                 (FileFormatVersion, (DMModel, CitationDictionary))
            -> IO ()
 figureDMMS _ _ (Left err) = PS.pPrint (M.errorBundlePretty err)
-figureDMMS f attFileName (Right parsed) = do
+figureDMMS dmmsFPath attFileName (Right parsed) = do
     putStrLn "Good parse"
     let dmModel = (fst . snd) parsed
         cMap = mkColorMap dmModel
@@ -587,7 +583,7 @@ figureDMMS f attFileName (Right parsed) = do
     putStrLn "Generating Figure"
     fiveDFig <- mkFiveDFigure cMap (mMap, fLayer) atts
     putStrLn "Writing PDF File"
-    writeFiveDFig f fiveDFig
+    writeFiveDFig dmmsFPath fiveDFig
 
 -- Read and validate an attractor csv file.
 -- Parse attractor csv files correctly!!!!!!!
@@ -683,14 +679,13 @@ twoLayerModelMapping mMaps = do
     return mm
 
 writeFiveDFig :: Path Abs File -> Diagram B -> IO ()
-writeFiveDFig f fiveDDia = do
-    (fName, _) <- splitExtension $ filename f
+writeFiveDFig dmmsFPath fiveDDia = do
+    (fName, _) <- splitExtension $ filename dmmsFPath
     let fNameString = fromRelFile fName
         fiveDFigFileName = fNameString ++ "_Attrs_Env_Space"
     fiveDFigFileNameRel <- parseRelFile fiveDFigFileName
     fiveDFigFileNameRelWExt <- (addExtension ".pdf") fiveDFigFileNameRel
-    let fPath = toFilePath fiveDFigFileNameRelWExt
-    renderCairo fPath (mkWidth 1600) fiveDDia
+    renderCairo (toFilePath fiveDFigFileNameRelWExt) (mkWidth 1600) fiveDDia
 
 -- Pretty print the layers and input levels of a DMModel to terminal. 
 inputPP :: DMModel -> IO ()
@@ -712,27 +707,30 @@ inputPP dMM = do
 -- Run all the experiments from a DMInvestigation. The paired Attractors must
 -- be checked beforehand. 
 runInvestigationIO :: Path Abs File
+                   -> Path Abs File
                    -> ColorMap
                    -> StdGen
                    -> [(HS.HashSet Attractor, LayerExpSpec)]
                    -> IO [[Maybe ExperimentMark]]
-runInvestigationIO fPath cMap gen attLExpSpecPairs =
-    snd <$> mapAccumM (runLayerExperimentsIO fPath cMap) gen attLExpSpecPairs
+runInvestigationIO dmmsFPath vexFPath cMap gen attLExpSpecPairs = snd <$>
+    mapAccumM runLayerExperimentsIOF gen attLExpSpecPairs
+    where runLayerExperimentsIOF = runLayerExperimentsIO dmmsFPath vexFPath cMap
 
 runLayerExperimentsIO :: Path Abs File
+                      -> Path Abs File
                       -> ColorMap
                       -> StdGen
                       -> (HS.HashSet Attractor, LayerExpSpec)
                       -> IO (StdGen, [Maybe ExperimentMark])
-runLayerExperimentsIO fPath cMap gen (atts, lExpSpec) = do
+runLayerExperimentsIO dmmsFPath vexFPath cMap gen (atts, lExpSpec) = do
     let mMap = layerExpMMapping lExpSpec
         mL = layerExpMLayer lExpSpec
         LayerSpecs lniBMap _ _ _ = layerPrep mL
         mIB = invesIBundle lExpSpec
         mAttESpaceFig = attractorESpaceFigure cMap mMap lniBMap atts <$> mIB
-    mapM_ (writeFiveDFig fPath) mAttESpaceFig
+    mapM_ (writeFiveDFig dmmsFPath) mAttESpaceFig
     let exps = experiments lExpSpec
-        runExperimentIOF = runExperimentIO fPath cMap mMap mL atts
+        runExperimentIOF = runExperimentIO dmmsFPath vexFPath cMap mMap mL atts
     (nGen, mEMarks) <- mapAccumM runExperimentIOF gen exps
     return (nGen, mEMarks)        
 
@@ -753,6 +751,7 @@ runLayerExperimentsIO fPath cMap gen (atts, lExpSpec) = do
 
 -- Run a DMExperiment and write the results to disk
 runExperimentIO :: Path Abs File
+                -> Path Abs File
                 -> ColorMap
                 -> ModelMapping
                 -> ModelLayer
@@ -760,7 +759,7 @@ runExperimentIO :: Path Abs File
                 -> StdGen
                 -> (DMExperiment, VEXExperiment)
                 -> IO (StdGen, Maybe ExperimentMark)
-runExperimentIO fPath cMap mM mL attSet gen (ex, vexEx) = case ex of
+runExperimentIO dmmsFPath vexFPath cMap mM mL attSet gen (ex, vexEx) =case ex of
     TCDMEx tcExp -> do
         when (ifNoBias && (areBOF || areBOL)) (putStrLn
             "RND_Order_Asynchronous selected, Ignoring DMMS BiasOrders")
@@ -780,10 +779,10 @@ runExperimentIO fPath cMap mM mL attSet gen (ex, vexEx) = case ex of
             else do
                 putStrLn $ "Running experiment: " <> expName
                 when (tcDoWriteResults expMeta)
-                     (writeTCExpResults fPath expMeta dmXOutput)
+                     (writeTCExpResults dmmsFPath expMeta dmXOutput)
                 putStrLn $ "Generating figures for " <> expName
                 let combinedAttResults = zip [1..] $ resCombine attResults
-                mapM_ (tcRunDiaIO fPath cMap mM mL expMeta xMark)
+                mapM_ (tcRunDiaIO dmmsFPath vexFPath cMap mM mL expMeta xMark)
                         combinedAttResults
                 return (newGen, Just xMark)
     ScDMex scanExp -> do
@@ -806,10 +805,10 @@ runExperimentIO fPath cMap mM mL attSet gen (ex, vexEx) = case ex of
             else do
                 putStrLn $ "Running experiment: " <> expName
                 when (scDoWriteResults expMeta)
-                     (writeScExpResults fPath expMeta dmXOutput)
+                     (writeScExpResults dmmsFPath expMeta dmXOutput)
                 putStrLn $ "Generating figures for " <> expName
-                let attIDedPreppedRess = zip [1..] $ preppedRess
-                mapM_ (scRunDiaIO fPath cMap mM mL expMeta) attIDedPreppedRess
+                let attIDedPrepRess = zip [1..] $ preppedRess
+                mapM_ (scRunDiaIO dmmsFPath cMap mM mL expMeta) attIDedPrepRess
                 return (newGen, Just xMark)
     where
         ifNoBias = vexExpStepper vexEx == NonBiasedAsynchronousExpStepper
@@ -826,8 +825,8 @@ runExperimentIO fPath cMap mM mL attSet gen (ex, vexEx) = case ex of
         lGates = (fmap nodeGate . layerNodes) mL
 
 writeScExpResults :: Path Abs File -> SCExpMeta -> DMExpOutput -> IO ()
-writeScExpResults fPath expMeta dmXOutput = do
-    fullDir <- mkExpPath fPath (SCEM expMeta) "Results"
+writeScExpResults dmmsFPath expMeta dmXOutput = do
+    fullDir <- mkExpPath dmmsFPath (SCEM expMeta) "Results"
     let noDetailsDir = parent fullDir
     ensureDir noDetailsDir
     let fileNameStr = (T.unpack . scExpName) expMeta
@@ -838,8 +837,8 @@ writeScExpResults fPath expMeta dmXOutput = do
 
 -- Construct the path to the results or figures of a given DMExperiment. 
 mkExpPath :: Path Abs File -> ExpMeta -> String -> IO (Path Abs Dir)
-mkExpPath vexFPath dmExpMeta figsOrRess = do
-    let dirStem = parent vexFPath
+mkExpPath dmmsFPath dmExpMeta figsOrRess = do
+    let dirStem = parent dmmsFPath
     dirExpWhat <- case figsOrRess of
         "" -> parseRelDir "_EXP"
         ress -> do
@@ -858,7 +857,7 @@ mkExpPath vexFPath dmExpMeta figsOrRess = do
             (MetaEnvKDOEScan _ _ _) -> parseRelDir "Env_KDOE_Scan"
             (MetaTwoDEnvScan _ _ _ _) -> parseRelDir "TwoDEnvScan"
             (MetaThreeDEnvScan _ _ _ _) -> parseRelDir "ThreeDEnvScan"
-    dirExpDifferentiator<- case dmExpMeta of
+    dirExpDifferentiator <- case dmExpMeta of
         TCEM tcXMeta -> parseRelDir ((T.unpack . tcExpName) tcXMeta)
         SCEM scXMeta -> parseRelDir ((T.unpack . scExpName) scXMeta)
     let dirFull = dirStem </> dirExpWhat </> dirCat </> dirExpDifferentiator
@@ -866,8 +865,8 @@ mkExpPath vexFPath dmExpMeta figsOrRess = do
 
 -- Write out TimeCourse experiment results
 writeTCExpResults :: Path Abs File -> TCExpMeta -> DMExpOutput -> IO ()
-writeTCExpResults fPath expMeta dmXOutput = do
-    fullDir <- mkExpPath fPath (TCEM expMeta) "Results"
+writeTCExpResults dmmsFPath expMeta dmXOutput = do
+    fullDir <- mkExpPath dmmsFPath (TCEM expMeta) "Results"
     let noDetailsDir = parent fullDir
     ensureDir noDetailsDir
     let fileNameStr = (T.unpack . tcExpName) expMeta
@@ -877,6 +876,7 @@ writeTCExpResults fPath expMeta dmXOutput = do
     RW.writeFileL absFileNameWExt (renderDMExpOutput dmXOutput)
 
 tcRunDiaIO :: Path Abs File
+           -> Path Abs File
            -> ColorMap
            -> ModelMapping
            -> ModelLayer
@@ -884,7 +884,7 @@ tcRunDiaIO :: Path Abs File
            -> ExperimentMark
            -> (Int, (Barcode, [RepResults]))
            -> IO ()
-tcRunDiaIO fPath cMap mM mL expMeta xMark (attID, (bc, repRs)) = do
+tcRunDiaIO dmmsFPath vexFPath cMap mM mL expMeta xMark (attID, (bc, repRs)) = do
     let figKs = tcExpFigures expMeta
         phCMap = mkPhColorMap mM cMap
         stripHt = 2.0 :: Double
@@ -907,7 +907,7 @@ tcRunDiaIO fPath cMap mM mL expMeta xMark (attID, (bc, repRs)) = do
                             (unzip . fmap (phBarChartStats allPhNs)) repRs
         renderF (f, d) = renderCairo (toFilePath f) (mkWidth 1600) d
         zipZip = (zipWith . zipWith) (,)
-    figDir <- mkExpPath fPath (TCEM expMeta) ""
+    figDir <- mkExpPath dmmsFPath (TCEM expMeta) ""
     when (nodeTimeCourse figKs) $ do
         let nodeTCFigs = nodeTCDia cMap mM mL bc params avgTmlnPSs
         dirNTC <- parseRelDir "NodeTC"
@@ -973,26 +973,47 @@ tcRunDiaIO fPath cMap mM mL expMeta xMark (attID, (bc, repRs)) = do
         mapM_ renderF fStrDiaPairs
     when ((isJust . doMimicFigure . tcExpKind) expMeta) $ do
         let pVal = (fromJust . doMimicFigure . tcExpKind) expMeta
-            nodePlusPhData = zipZip statRepRs phStatRepRs
-            expMimicDF = expMimicDia expMeta lniBMap pVal
+            pValDataBundless = (L.zipWith4 . L.zipWith4) ValData
+                statRepRVecs statRepRs phStatRepRVecs phStatRepRs
             mimicFigss :: [[Diagram B]]
-            mimicFigss = expMimicDF <<$>> nodePlusPhData
+            expMimicDF = expMimicDia expMeta lniBMap pVal
+            mimicFigss = expMimicDF <<$>> pValDataBundless
             mimicFig = (vsep 5.0 . fmap (hsep 5.0)) mimicFigss
---             fileTag = T.unpack $ "bc" <> bcPatterns <> "_" <> expName <> "_"
---             dataFileNStrs = ((fileTag <>) . show) <$> [1..numFigs]
-        dirPVal <- parseRelDir "PaperValidation"
-        ensureDir (figDir </> dirPVal)
---       dataFileNames <- mapM parseRelFile dataFileNStrs
---       relDataFileNamesWExt <- mapM (addExtension ".csv") dataFileNames
---       let absDataFileNamesWExt =
---                       ((figDir </> dirPVal) </>) <$> relDataFileNamesWExt
---       mapM_ (uncurry RW.writeFileL) (zip absDataFileNamesWExt formattedData)
+--             responseRows :: [T.Text]
+--             responseRows = renderResponseRows PVal pValDataBundless
+        dirPVal <- parseRelDir "Validation"
+        dirExp <- parseRelDir "_EXP"
+        dirExpDifferentiator <- (parseRelDir . T.unpack . tcExpName) expMeta
+        let dirStem = parent dmmsFPath
+        let dirThisExp = dirStem </> dirExp </> dirPVal </> dirExpDifferentiator
+        ensureDir dirThisExp
         let rFString = "bc" ++ (T.unpack $ bcPatterns <> "_" <> expDetails)
         relFileName <- parseRelFile rFString
         relFileNameWExt <- addExtension ".pdf" relFileName
-        let absFileNameWExt = figDir </> dirPVal </> relFileNameWExt
+        let absFileNameWExt = dirThisExp </> relFileNameWExt
         renderCairo (toFilePath absFileNameWExt) (mkWidth 1600) mimicFig
-        
+        (vexFileName, _) <- (splitExtension . filename) vexFPath
+        let vexFileStr = toFilePath vexFileName
+            validationResultsFileStr = vexFileStr ++ " - Validation Statistics"
+        validationResultsFileName <- parseRelFile validationResultsFileStr
+        validationResFNWExt <- addExtension ".csv" validationResultsFileName
+        let absValResFNWExt = (parent dirThisExp) </> validationResFNWExt
+        doesResFileExist <- doesFileExist absValResFNWExt
+        when (not doesResFileExist) $ do
+            let barcodeHeaders = (T.intercalate "," . fmap switchName) bc
+                csvHeaders = "PMID,Common_Env,Env_Change,BKGR_Pert,Pert_Change,\
+                \Node,Switch,Phenotype,Figure,\
+                \Expected_Change,Observed_Change,Match direction OK,\
+                \Match Is Significant,Match Is Acceptable,p-value,mean_CT,\
+                \mean_EXP,Observed_Change_Value,FC,FigureComment,MatchComment,\
+                \CellType,Exp_name,TimeW_CT,TimeW_EXP\
+                \,Obs_cluster_name,Attractor_ID," <>
+                    barcodeHeaders <> "\n"
+            RW.writeFile absValResFNWExt csvHeaders
+        let renderPValDataF = renderPValData lniBMap expMeta attID bc pVal
+            barcodeRows = concat $ renderPValDataF <<$>> pValDataBundless
+            barcodeRowsTL = TL.intercalate "\n" barcodeRows
+        RW.appendFileL absValResFNWExt barcodeRowsTL
 
 
 doMimicFigure :: TCExpKind -> Maybe PaperValidation
@@ -1006,7 +1027,7 @@ scRunDiaIO :: Path Abs File
            -> SCExpMeta
            -> (Int, (Barcode, ScanPrep))
            -> IO ()
-scRunDiaIO fPath cMap mM mL exMeta (attID, (bc, scPrep)) = do
+scRunDiaIO dmmsFPath cMap mM mL exMeta (attID, (bc, scPrep)) = do
   let
     bcPatternStr = "bc" ++  (T.unpack . mconcat . fmap barFNPattern) bc ++
         "_attID_" <> show attID
@@ -1015,7 +1036,7 @@ scRunDiaIO fPath cMap mM mL exMeta (attID, (bc, scPrep)) = do
     nonEmptySwPhs = snd <<$>> (nonEmptyPhenotypes mM)
     nonEmptySwPhNs = (fmap . fmap . concatMap) allPhNames nonEmptySwPhs
     switchMap = HM.fromList nonEmptySwPhNs
-  figDir <- mkExpPath fPath (SCEM exMeta) ""
+  figDir <- mkExpPath dmmsFPath (SCEM exMeta) ""
   bcDir <- parseRelDir bcPatternStr
   let
     bcAbsDir = figDir </> bcDir
